@@ -1,23 +1,39 @@
-// Widescreen support for the race view.
+// Widescreen support.
 //
-// The game keeps a 512x512 window of the track in VRAM and only streams what the
-// original 256-pixel picture needs. The extra columns are therefore looked up in
+// Races: the game keeps a 512x512 window of the track in VRAM and only streams what
+// the original 256-pixel picture needs. The extra columns are therefore looked up in
 // the decompressed level data in work RAM, without touching the game's state.
+//
+// Menus: their art ends at the edges of the original picture. wide_source() continues
+// it: every pixel of the margins is taken from a fitting place inside the picture.
 //
 // Sprites are clipped piece by piece when the game assembles its object list, so
 // the limits of those comparisons are widened in the loaded ROM image (the
 // recompiled code reads these operands from there, see config/*.live).
 //
+//   screen, step within it    $3a, $80
 //   camera (one per player)   $1c18/$1c1a, $1c48/$1c4a
 //   BG1 block map             7f:4000, 128x64 words, block number << 5
 //   BG2 block map             7f:cc00, 128x64 bytes, block number
 //   block definitions         7f:8000, 4x4 tilemap entries each (32x32 pixels)
+//   letters of the demo       7e:c000 tilemap entries, 7e:c140 columns: runs of
+//                             (count, entry) or $80 | entry, $7f at the end
+//     next column             $70 offset, $7e number, bit 0 of $72: not written yet
+#include <string.h>
 #include "snes.h"
 #include "widescreen.h"
 
 enum { CAMERA = 0x1c18, CAMERA_STRIDE = 0x30, WORLD_W = 4096, WORLD_H = 2048 };
 
-static bool s_active;
+typedef enum {
+  S_CLOSED, // margins stay black
+  S_PLAIN,  // nothing to continue but the backdrop and mode 7
+  S_LOGO, S_IRIS, S_TITLE, S_SELECT, S_COURSES, S_WALL, S_GARAGE, S_CARD, S_CONGRATULATIONS,
+  S_RACE, S_LAP_TIMES, S_ROUND_RESULT, S_DEMO, // with a track
+} Screen;
+static Screen s_screen;
+static int s_camera[2][2];
+static bool s_unfolding, s_whole_wall;
 
 static const u16 k_clip_tests[2][4] = {{0x9e87, 0x9eff, 0x9f5b, 0x9fd3}, {0x9fa9, 0xa021, 0xa07d, 0xa0f5}}; // bank $80
 
@@ -35,7 +51,11 @@ void wide_configure(u8 *rom, int extra) {
 
 static int ram16(u32 a) { return g.wram[a] | g.wram[a + 1] << 8; }
 
+// ---- track ----------------------------------------------------------------------------
 u16 wide_tile(int bg, int wx, int wy) {
+  // the runway behind the results of a round is a loop between these columns
+  if (s_screen == S_ROUND_RESULT && wx < 768) { wx += 1024; wy -= 512; }
+  if (s_screen == S_ROUND_RESULT && wx >= 2048) { wx -= 1024; wy += 512; }
   wx &= WORLD_W - 1;
   wy &= WORLD_H - 1;
   int cell = (wy >> 5) * 128 + (wx >> 5);
@@ -52,46 +72,262 @@ static int nearest(int ref, int v, int period) { // value congruent to v that is
 // and the lower view starts at line 112. A single view uses one 512x512 tilemap.
 static bool split_view(int bg) { return (g.bgsc[bg] & 3) == 1; }
 
-void wide_origin(int bg, int *wx, int *wy) {
+bool wide_origin(int bg, int line, int *wx, int *wy) {
   bool split = split_view(bg);
-  int p = split && (g.bgsc[bg] & 8) ? 1 : 0;
-  int cx = ram16(CAMERA + p * CAMERA_STRIDE), cy = ram16(CAMERA + 2 + p * CAMERA_STRIDE) - (p ? 112 : 0);
-  *wx = nearest(cx, g.bghofs[bg], 512);
-  *wy = nearest(cy, g.bgvofs[bg], split ? 256 : 512);
+  int p = split && (g.bgsc[bg] & 8) ? 1 : 0, period = split ? 256 : 512;
+  int top = s_camera[p][1] - (p ? 112 : 0);
+  *wx = nearest(s_camera[p][0], g.bghofs[bg], 512);
+  *wy = nearest(top + line, g.bgvofs[bg] + line, period);
+  // lines that have not unfolded yet are scrolled to an empty part of the tilemap
+  int y = *wy - s_camera[p][1];
+  return !s_unfolding || (y >= -72 && y < (split ? 112 : 224));
 }
 
-static bool lookup_matches_screen(void) {
+static u32 map_address(int bg, int tx, int ty) {
+  u8 sc = g.bgsc[bg];
+  u32 a = ((sc & 0xfc) << 8) + ((ty & 31) << 5 | (tx & 31));
+  if ((sc & 1) && (tx & 32)) a += 0x400;
+  if ((sc & 2) && (ty & 32)) a += sc & 1 ? 0x800 : 0x400;
+  return a & 0x7fff;
+}
+
+static bool lookup_matches_screen(int cx, int cy) {
   int size = g.bgsc[0] & 3;
   if ((g.bgmode & 7) != 1 || (size != 3 && size != 1) || (g.bgsc[1] & 3) != size) return false;
   int good = 0, used = 0, bottom = size == 1 ? 104 : 208;
-  for (int bg = 0; bg < 2; bg++) {
-    int ox, oy;
-    wide_origin(bg, &ox, &oy);
+  for (int bg = 0; bg < 2; bg++)
     for (int y = 8; y < bottom; y += 24)
       for (int x = 4; x < 252; x += 24) {
-        int tx = (ox + x) >> 3 & 63, ty = (oy + y) >> 3 & (size == 3 ? 63 : 31);
-        u32 a = ((g.bgsc[bg] & 0xfc) << 8) + ((ty & 31) << 5 | (tx & 31)) + (tx & 32 ? 0x400 : 0) + (ty & 32 ? 0x800 : 0);
-        u16 shown = g.vram[a & 0x7fff], expect = wide_tile(bg, ox + x, oy + y);
+        u16 shown = g.vram[map_address(bg, (cx + x) >> 3, (cy + y) >> 3)], expect = wide_tile(bg, cx + x, cy + y);
         used += (shown | expect) != 0;
         good += shown == expect && shown;
       }
-  }
   return used >= bottom / 9 && good * 10 >= used * 9;
 }
 
-// The attract mode shows the track through a BG3 stencil that is only as wide as
-// the original picture. The HUD, which also lives on BG3, leaves the corners free.
-static bool bg3_opaque(int x, int y) {
-  int px = x + g.bghofs[2], py = y + g.bgvofs[2];
-  u32 a = ((g.bgsc[2] & 0xfc) << 8) + ((py >> 3 & 31) << 5 | (px >> 3 & 31));
-  u16 t = g.vram[a & 0x7fff];
-  int fy = t & 0x8000 ? 7 - (py & 7) : py & 7, fx = t & 0x4000 ? px & 7 : 7 - (px & 7);
-  u16 row = g.vram[(((g.bgnba[2] & 7) << 12) + (t & 0x3ff) * 8 + fy) & 0x7fff];
-  return (row >> fx | row >> (fx + 8)) & 1;
-}
-static bool stencil_active(void) {
-  return (g.tm & 4) && bg3_opaque(4, 4) && bg3_opaque(251, 4) && bg3_opaque(4, 220) && bg3_opaque(251, 220);
+static bool track_visible(void) {
+  int cx = ram16(CAMERA), cy = ram16(CAMERA + 2);
+  s_unfolding = false;
+  // At the start of a race the picture unfolds line by line. The camera already stands
+  // one screen below it then.
+  if (!lookup_matches_screen(cx, cy)) {
+    int screen = split_view(0) ? 112 : 224;
+    // The lap times are shown over the last view of the race, but the camera is gone by then.
+    if (!lookup_matches_screen(cx, cy - screen)) return lookup_matches_screen(s_camera[0][0], s_camera[0][1]);
+    s_unfolding = true;
+  }
+  for (int p = 0; p < 2; p++) {
+    s_camera[p][0] = ram16(CAMERA + p * CAMERA_STRIDE);
+    s_camera[p][1] = ram16(CAMERA + p * CAMERA_STRIDE + 2) - (s_unfolding ? split_view(0) ? 112 : 224 : 0);
+  }
+  return true;
 }
 
-void wide_begin_frame(void) { s_active = g_opt.extra && lookup_matches_screen() && !stencil_active(); }
-bool wide_active(void) { return s_active; }
+// ---- letters of the demo --------------------------------------------------------------
+// The track is seen through big letters that scroll by on BG3. What has left the picture
+// is still in the tilemap; what comes next is read from the game's list of columns.
+static u16 s_letters[64][32]; // by column number, like the tilemap
+
+static void read_letters(void) {
+  int at = ram16(0x70), col = ram16(0x7e) + !(g.wram[0x72] & 1);
+  for (int n = 0; n < MAX_EXTRA / 8 + 3; n++, col++) {
+    u16 *out = s_letters[col & 63];
+    for (int y = 0; y < 32;) {
+      int count = 1, v = g.wram[(0xc140 + at) & 0xffff];
+      if (v == 0x7f) { at = 0; while (y < 32) out[y++] = ram16(0xc000); break; }
+      if (v & 0x80) { at++; v &= 0x7f; }
+      else { count = v; v = g.wram[(0xc141 + at) & 0xffff]; at += 2; }
+      while (count-- > 0 && y < 32) out[y++] = ram16(0xc000 + v * 2);
+    }
+  }
+}
+
+bool wide_letter(int tx, int ty, u16 *entry) {
+  if (s_screen != S_DEMO) return false;
+  *entry = s_letters[tx & 63][ty & 31];
+  return true;
+}
+
+// ---- menus ----------------------------------------------------------------------------
+static int mirror(int x) { return x < 0 ? -1 - x : x > 255 ? 511 - x : x; }
+static int fold(int d, int n) { d %= 2 * n; return d < n ? d : 2 * n - 1 - d; } // 0..n-1 and back
+
+// The stage of the player select screen, in coordinates of its tilemap: a crowd on the
+// left, a runway to the upper right, and more crowd in front. Edges drop or rise one
+// line every two columns.
+static bool stage_source(int *x, int *y) {
+  enum { GAP = 160, FRONT = 172, FRONT_RIGHT = 205 }; // first lines of the crowd in front, black above it
+  if (*x < 0) {
+    int d = -1 - *x;
+    if (*y >= FRONT) { *x = fold(d, 32); return true; }
+    if (*y >= GAP) return false;
+    if (*y < 138 - d / 2) { *x = d; return true; }
+    // the mirrored picture has the stage here: move along its edge instead, to more people
+    int k = d / 64 + 1;
+    *x += k * 64;
+    *y -= k * 32;
+    if (*y >= 138 - *x / 2) *y -= 24;
+    return true;
+  }
+  int d = *x - 256;
+  if (*y < 32 - (d + 1) / 2) { *x = 255 - d; return true; } // sky
+  if (*y < 144 - d / 2) { // runway
+    int t = fold(d, 16);
+    *x = 255 - t;
+    *y += (d + 1 + t) / 2;
+    return true;
+  }
+  *x = fold(d, 32);
+  *y -= FRONT_RIGHT - FRONT;
+  return *y >= FRONT;
+}
+
+// The status panel and the shop are neighbours in the tilemap, each as wide as the original
+// picture, and the view moves from one to the other. Here both are pages as wide as the
+// screen, so the panel goes to the left and the shop to the right by the added width.
+static bool garage_at_rest(void) { return !(g.bghofs[0] & 255); }
+static int garage_shift(bool shop) {
+  int h = g.bghofs[0] & 511, left = (h < 256 ? h : 256) * 2 * g_opt.extra / 256;
+  return shop ? 2 * g_opt.extra - left : -left;
+}
+static bool garage_source(int bg, int *x, int *y) {
+  enum { BARE = 416, PLATE = 96 }; // the wall of the shop is made of plates; this one is empty
+  int h = g.bghofs[0] & 511;
+  bool shop = *x - garage_shift(false) + h >= 256 + g_opt.extra;
+  *x -= garage_shift(shop);
+  int at = *x + h;
+  if (!shop) {
+    if (bg != 1) return at >= 0 && at < 256;
+    *x = mirror(at) - h;
+    if (s_whole_wall) *y = *y - 1 - g.bgvofs[1];
+    return true;
+  }
+  if (!(g.tm & 2)) return false; // above and below the shop
+  if (at >= 256 && at < 512) return true;
+  int p = (at - BARE + 8 * PLATE) % PLATE;
+  *x = (p < 8 ? BARE + PLATE - 1 - p : BARE + p) - h; // half a stain at the end of the plate
+  return bg == 1;
+}
+// The picture of the wall is as high as the screen, but the game shows a strip of it.
+bool wide_whole_wall(void) { return s_whole_wall; }
+
+bool wide_source(int bg, int *x, int *y) {
+  switch (s_screen) {
+    case S_LOGO: // the line that draws the logo reaches from edge to edge
+      *x = *x < 0 ? 0 : 255;
+      return bg < 2;
+    case S_CARD: { // the plain ground of the map, from its corner
+      int top = g.bgvofs[1] & 511;
+      if (bg != 1 || ((*y + top) & 511) >= 128) return false;
+      *x = 0;
+      *y = 4 - top;
+      return true;
+    }
+    case S_WALL:
+      *x = mirror(*x);
+      return bg == 1;
+    case S_GARAGE: return garage_source(bg, x, y);
+    case S_COURSES: // a grid of photos
+      while (*x < 0) *x += 88;
+      while (*x > 255) *x -= 88;
+      return bg < 2;
+    case S_SELECT:
+      if (bg == 0) { // shadows of the crowd; the portraits are not repeated
+        bool two = ram16(0x90) != 0;
+        *x = mirror(*x);
+        return *y >= 128 && !(two && *x > 127);
+      }
+      if (bg == 1) {
+        int top = g.bgvofs[1] & 0x1ff;
+        *y += top;
+        bool ok = stage_source(x, y);
+        *y -= top;
+        return ok;
+      }
+      return false;
+    case S_DEMO: return bg == 2;
+    case S_ROUND_RESULT: { // names slide in from both sides; those that still wait there are not shown
+      int h = g.bghofs[2] & 511;
+      return bg == 2 && h > 8 && h < 504 && (*x > 255 ? h < 256 : h > 256);
+    }
+    case S_CONGRATULATIONS: return bg == 2 && *y < 116; // the letters run round the tilemap
+    default: return false;
+  }
+}
+
+// ---- race panel -----------------------------------------------------------------------
+// Rank and map move to the left edge, shields and shots to the right one, and the
+// weapon to the middle.
+int wide_panel_shift(int x, int line) {
+  bool split = split_view(0);
+  int y = split && line > 112 ? line - 112 : line, h = split ? 112 : 224;
+  int left = -g_opt.extra - 26, middle = 18, right = g_opt.extra + 70; // 16 pixels from the edges
+  // the lap times of two players are written over the panel
+  if (s_screen != S_RACE && (s_screen != S_LAP_TIMES || split)) return 0;
+  if (x >= 220 && s_screen == S_RACE) return g_opt.extra - 60; // the first three at the finish, beside the shields
+  if (y <= 24) return x < 92 ? left : x < 126 ? middle : x < 176 ? right : 0;
+  if (y <= 52) return s_screen == S_RACE && x < 92 ? left : 0; // a new rank is shown in big for a moment
+  if (y > h - 48) return x < 128 ? -g_opt.extra : 0;
+  return 0;
+}
+
+// ---- frame ----------------------------------------------------------------------------
+static Screen find_screen(void) {
+  int screen = ram16(0x3a), step = ram16(0x80);
+  switch (screen) {
+    case 0: return S_LOGO;
+    case 1: return S_IRIS;
+    case 2: return S_TITLE;
+    case 3: return !step ? S_PLAIN : track_visible() ? S_DEMO : S_CLOSED;
+    case 5: return S_SELECT;
+    case 6: break;
+    case 7: return track_visible() ? S_DEMO : S_PLAIN; // a rider; the demo is still there for a frame
+    case 8: return S_PLAIN;
+    case 9: case 10: return S_WALL;
+    case 12: return S_CONGRATULATIONS;
+    case 13: return S_PLAIN;
+    default: return S_CLOSED;
+  }
+  switch (step) {
+    case 1: return (g.bgsc[0] & 3) == 2 ? S_COURSES : S_CARD; // the list, then the map
+    case 2: return S_PLAIN;
+    case 3: case 4: return S_GARAGE;
+    case 12: return S_WALL;
+    case 5: return S_CARD;
+    case 6: case 7: case 8: case 9: return track_visible() ? S_RACE : S_CLOSED;
+    case 10: return track_visible() ? S_LAP_TIMES : S_WALL;
+    case 11: return track_visible() ? S_ROUND_RESULT : S_CLOSED;
+    case 13: return S_CONGRATULATIONS;
+    case 15: return S_PLAIN;
+    default: return S_CLOSED;
+  }
+}
+
+void wide_begin_frame(void) {
+  s_screen = g_opt.extra ? find_screen() : S_CLOSED;
+  if (s_screen == S_DEMO) read_letters();
+  // one player: a single tilemap, and HDMA switches the layers off around the strip
+  s_whole_wall = s_screen == S_GARAGE && (g.bgsc[1] & 3) == 3 && g.hdmaen & 0x80;
+}
+bool wide_active(void) { return s_screen != S_CLOSED; }
+bool wide_track(void) { return s_screen >= S_RACE; }
+// The menus park sprites beside the picture until they are needed.
+bool wide_whole_line(void) { return s_screen == S_GARAGE; }
+bool wide_sprites(void) {
+  return s_screen == S_GARAGE ? !garage_at_rest() : s_screen != S_WALL && s_screen != S_CARD;
+}
+
+int wide_sprite_shift(int x) {
+  return s_screen == S_GARAGE ? garage_shift(x + (g.bghofs[0] & 511) >= 240) : 0;
+}
+// Clouds and the like drift over a race in the first free places of the sprite list. Their
+// position has eight bits, so they come back in at the other side of the original picture.
+bool wide_sprite_repeats(int slot, int tile) {
+  return wide_track() && (slot == 4 || slot == 5) && (tile == 0x1ec || tile == 0x1ee);
+}
+
+int wide_window(int x) {
+  if (s_screen == S_TITLE) return x & 255; // stars: one narrow window per line, which wraps around
+  if (s_screen == S_IRIS) return 128 + (x - 128) * 128 / (128 + g_opt.extra); // a circle that closes
+  return x;
+}

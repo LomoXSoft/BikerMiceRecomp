@@ -46,18 +46,20 @@ static bool window_mask(int layer, u8 *mask) {
   if (g.wh[0] > g.wh[1]) r1 = l1 - 1;
   if (g.wh[2] > g.wh[3]) r2 = l2 - 1;
   for (int i = 0; i < W; i++) {
-    int x = i - E;
+    int x = wide_active() ? wide_window(i - E) : i - E;
     bool a = (x >= l1 && x <= r1) ^ (sel & 1), b = (x >= l2 && x <= r2) ^ (sel >> 2 & 1);
     mask[i] = !e2 ? a : !e1 ? b : log == 0 ? a | b : log == 1 ? a & b : log == 2 ? a ^ b : !(a ^ b);
   }
   return true;
 }
 
+static u8 s_tm; // layers on the main screen
+
 static void merge(int layer, u8 zlow, u8 zhigh) {
   u8 mask[MAX_W];
   bool windowed = window_mask(layer, mask);
   for (int s = 0; s < 2; s++) {
-    if (!((s ? g.ts : g.tm) >> layer & 1)) continue;
+    if (!((s ? g.ts : s_tm) >> layer & 1)) continue;
     bool use = windowed && ((s ? g.tsw : g.tmw) >> layer & 1);
     Pixel *dst = s ? s_sub : s_main;
     for (int i = 0; i < W; i++) {
@@ -103,6 +105,40 @@ static u32 tile_color(int bg, int bpp, int pal, u8 px, int mode) {
   return cg((mode == 0 ? bg * 32 : 0) + (pal << bpp) + px);
 }
 
+// Pixel of a background, at a position of the original picture. Columns to the right
+// of it may come from the demo's list of letters.
+static u32 bg_pixel(int bg, int bpp, int x, int y, int mode) {
+  bool big = g.bgmode >> (4 + bg) & 1;
+  int px = x + g.bghofs[bg], py = y + g.bgvofs[bg], shift = big ? 4 : 3;
+  u16 t;
+  if (x < 256 || !wide_letter(px >> shift, py >> shift, &t)) t = map_entry(bg, px >> shift, py >> shift);
+  int size = big ? 15 : 7, fx = px & size, fy = py & size;
+  if (t & 0x4000) fx = size - fx;
+  if (t & 0x8000) fy = size - fy;
+  int tile = (t & 0x3ff) + (fx >> 3) + (fy >> 3) * 16;
+  u8 pix[8];
+  decode_tile(pix, ((g.bgnba[bg] & 7) << 12) + (tile & 0x3ff) * bpp * 4 + (fy & 7), bpp, false);
+  u8 c = pix[fx & 7];
+  return c ? OPAQUE | (t & 0x2000 ? PRIO : 0) | tile_color(bg, bpp, t >> 10 & 7, c, mode) : 0;
+}
+
+static void draw_margins(int bg, int bpp, int y, int mode) {
+  for (int i = 0; i < W; i++) {
+    if (i == E && !wide_whole_line()) i += 256;
+    if (i >= W) break;
+    int sx = i - E, sy = y;
+    s_line[i] = wide_source(bg, &sx, &sy) ? bg_pixel(bg, bpp, sx, sy, mode) : 0;
+  }
+}
+
+static void move_panel(int line) { // the parts of the race panel, to the edges of the screen
+  u32 old[256];
+  memcpy(old, s_line + E, sizeof old);
+  memset(s_line + E, 0, sizeof old);
+  for (int x = 0; x < 256; x++)
+    if (old[x]) s_line[E + x + wide_panel_shift(x, line)] = old[x];
+}
+
 static void draw_bg(int bg, int bpp, int line, int mode) {
   bool big = g.bgmode >> (4 + bg) & 1;
   int shift = big ? 4 : 3;
@@ -110,10 +146,8 @@ static void draw_bg(int bg, int bpp, int line, int mode) {
   u32 base = (g.bgnba[bg] & 7) << 12;
   bool opt = mode == 2 || mode == 4 || mode == 6;
   int h = g.bghofs[bg], v = g.bgvofs[bg];
-  bool track = wide_active() && bg < 2;
   int ox = 0, oy = 0;
-  if (track) wide_origin(bg, &ox, &oy);
-  // layers without track data (the HUD) keep to the original picture
+  bool track = wide_track() && bg < 2 && wide_origin(bg, y0, &ox, &oy);
   int xmin = track ? -E : 0, xmax = track ? 256 + E : 256;
   memset(s_line, 0, W * sizeof *s_line);
   for (int x = xmin; x < xmax;) {
@@ -132,7 +166,7 @@ static void draw_bg(int bg, int bpp, int line, int mode) {
     int px = x + hh, py = y0 + vv;
     // whole tiles outside the picture come from the level data, the rest from VRAM
     bool margin = track && (x - (px & 7) + 7 < 0 || x - (px & 7) > 255);
-    u16 t = margin ? wide_tile(bg, ox + x, oy + y0) : map_entry(bg, px >> shift, py >> shift);
+    u16 t = margin ? wide_tile(bg, ox + x, oy) : map_entry(bg, px >> shift, py >> shift);
     int tile = t & 0x3ff, fy = py & (big ? 15 : 7), sub = px & (big ? 15 : 7);
     if (t & 0x8000) fy = (big ? 15 : 7) - fy;
     if (big) {
@@ -145,6 +179,10 @@ static void draw_bg(int bg, int bpp, int line, int mode) {
     int pal = t >> 10 & 7;
     for (int c = px & 7; c < 8 && x < xmax; c++, x++)
       if (pix[c]) s_line[x + E] = attr | tile_color(bg, bpp, pal, pix[c], mode);
+  }
+  if (wide_active() && !track) {
+    draw_margins(bg, bpp, y0, mode);
+    if (bg == 2) move_panel(line);
   }
   mosaic_x(bg);
 }
@@ -205,7 +243,7 @@ static void draw_sprites(int line) {
     hit[n].x = x; hit[n].row = row; hit[n].idx = i; hit[n++].w = sz[0];
   }
   // Tiles are fetched starting from the last sprite in range; what does not fit is dropped.
-  static struct { s16 x; u8 pix[8], pal, prio; } tiles[1024];
+  static struct { s16 x; u8 pix[8], pal, prio; bool repeats; } tiles[1024];
   int nt = 0;
   for (int k = n - 1; k >= 0; k--) {
     const u8 *o = &g.oam[hit[k].idx * 4];
@@ -222,25 +260,29 @@ static void draw_sprites(int line) {
       u32 a = ((g.obsel & 7) << 13) + (t << 4) + (row & 7);
       if (attr & 1) a += ((g.obsel >> 3 & 3) + 1) << 12;
       decode_tile(tiles[nt].pix, a, 4, attr & 0x40);
-      tiles[nt].x = sx; tiles[nt].pal = attr >> 1 & 7; tiles[nt++].prio = attr >> 4 & 3;
+      tiles[nt].x = sx + wide_sprite_shift(hit[k].x);
+      tiles[nt].repeats = wide_sprite_repeats(hit[k].idx, o[2] | (attr & 1) << 8);
+      tiles[nt].pal = attr >> 1 & 7; tiles[nt++].prio = attr >> 4 & 3;
     }
   }
 fetched:
   if (g_opt.skip_render) return;
+  int left = wide_sprites() ? 0 : E;
   memset(s_line, 0, W * sizeof *s_line);
   for (int k = 0; k < nt; k++) // later tiles belong to sprites further in front
-    for (int c = 0; c < 8; c++) {
-      int i = tiles[k].x + c + E;
-      if (i < 0 || i >= W || !tiles[k].pix[c]) continue;
-      s_line[i] = OPAQUE | (tiles[k].pal < 4 ? NOMATH : 0) | cg(128 + tiles[k].pal * 16 + tiles[k].pix[c]);
-      s_obj_prio[i] = tiles[k].prio;
-    }
+    for (int by = tiles[k].repeats ? -256 : 0; by <= (tiles[k].repeats ? 256 : 0); by += 256)
+      for (int c = 0; c < 8; c++) {
+        int i = tiles[k].x + by + c + E;
+        if (i < left || i >= W - left || !tiles[k].pix[c]) continue;
+        s_line[i] = OPAQUE | (tiles[k].pal < 4 ? NOMATH : 0) | cg(128 + tiles[k].pal * 16 + tiles[k].pix[c]);
+        s_obj_prio[i] = tiles[k].prio;
+      }
 }
 static void merge_sprites(const u8 z[4]) {
   u8 mask[MAX_W];
   bool windowed = window_mask(L_OBJ, mask);
   for (int s = 0; s < 2; s++) {
-    if (!((s ? g.ts : g.tm) >> 4 & 1)) continue;
+    if (!((s ? g.ts : s_tm) >> 4 & 1)) continue;
     bool use = windowed && ((s ? g.tsw : g.tmw) >> 4 & 1);
     Pixel *dst = s ? s_sub : s_main;
     for (int i = 0; i < W; i++) {
@@ -292,7 +334,8 @@ static void render_line(int line) {
     s_main[i] = (Pixel){g.cgram[0], 0, L_BACK};
     s_sub[i] = (Pixel){g.fixed_color, 0, L_BACK};
   }
-  u8 on = g.tm | g.ts;
+  s_tm = g.tm | (wide_whole_wall() ? 2 : 0);
+  u8 on = s_tm | g.ts;
   #define BG(n, bpp, lo, hi) if (on >> (n) & 1) { draw_bg(n, bpp, line, mode); merge(n, lo, hi); }
   static const u8 z01[4] = {3, 6, 9, 12}, z2[4] = {2, 4, 6, 8}, z7[4] = {2, 4, 6, 7};
   const u8 *zs = z2;
@@ -373,10 +416,11 @@ static void record_line(int line) {
 static int wrap(int d, int period) { d &= period - 1; return d >= period / 2 ? d - period : d; }
 static int round_div(double v) { return (int)(v < 0 ? v - 0.5 : v + 0.5); }
 
-typedef struct { int x, y, size; u16 key; bool visible; } Obj;
+typedef struct { int x, y, size, period; u16 key; bool visible; } Obj;
 static Obj get_obj(const u8 *oam, int i) {
   u8 hi = oam[512 + (i >> 2)] >> (i & 3) * 2;
-  Obj o = {oam[i * 4] | (hi & 1) << 8, oam[i * 4 + 1], hi >> 1 & 1, (u16)(oam[i * 4 + 2] | (oam[i * 4 + 3] & 0xcf) << 8), false};
+  Obj o = {oam[i * 4] | (hi & 1) << 8, oam[i * 4 + 1], hi >> 1 & 1, 512, (u16)(oam[i * 4 + 2] | (oam[i * 4 + 3] & 0xcf) << 8), false};
+  if (wide_sprite_repeats(i, o.key & 0x1ff)) o.period = 256;
   o.visible = o.y < 224 || o.y >= 240;
   return o;
 }
@@ -387,7 +431,7 @@ static Obj get_obj(const u8 *oam, int i) {
 // moved together: as they agree, or else as the object moved in the frame before.
 enum { PIECE_REACH = 24 }; // distance between neighbouring pieces of an object, at most
 static int distance(const Obj *a, const Obj *b) { // of the larger axis
-  int x = abs(wrap(a->x - b->x, 512)), y = abs(wrap(a->y - b->y, 256));
+  int x = abs(wrap(a->x - b->x, a->period)), y = abs(wrap(a->y - b->y, 256));
   return x > y ? x : y;
 }
 static bool same_palette(const Obj *a, const Obj *b) { return !((a->key ^ b->key) & 0x0e00); }
@@ -421,12 +465,12 @@ static void track_list(const u8 *prev, const Motion *before, const u8 *cur, Moti
     int best = -1, best_d = 2 * MAX_MOTION;
     for (int k = 0; k < 128; k++) {
       if (used[k] || !a[k].visible || a[k].key != b[i].key || a[k].size != b[i].size) continue;
-      int ex = abs(wrap(b[i].x - a[k].x, 512)), ey = abs(wrap(b[i].y - a[k].y, 256));
+      int ex = abs(wrap(b[i].x - a[k].x, b[i].period)), ey = abs(wrap(b[i].y - a[k].y, 256));
       if (ex <= MAX_MOTION && ey <= MAX_MOTION && ex + ey < best_d) { best = k; best_d = ex + ey; }
     }
     if (best < 0) continue;
     used[best] = true;
-    found[i] = (Motion){wrap(b[i].x - a[best].x, 512), wrap(b[i].y - a[best].y, 256), true};
+    found[i] = (Motion){wrap(b[i].x - a[best].x, b[i].period), wrap(b[i].y - a[best].y, 256), true};
   }
   for (int i = 0, end; i < 128; i = end) {
     end = i + 1;

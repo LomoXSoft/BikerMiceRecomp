@@ -18,7 +18,7 @@ code derived from the ROM.
 
 Windows 10 or 11 (64-bit), about 2 GB of free space and your own dump (`.sfc`, `.smc`, or a `.zip` with one inside).
 
-- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.1-Windows-x64.zip` from the
+- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.2-Windows-x64.zip` from the
   [releases](https://github.com/LomoXSoft/BikerMiceRecomp/releases), asks for your dump and builds the game. Picture and
   sound settings are on the game's page. Saves and settings stay in the launcher's data folder for the game.
 - **Without it:** unpack the same ZIP into a folder of your own and double-click `install.bat`. Then play
@@ -63,7 +63,7 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 ## Enhancements
 
 - Widescreen (16:10, 16:9, 21:9) in races, split screen included: real track and opponents, not a stretched
-  picture. Menus keep the original format.
+  picture. The menus fill the screen too, and the race panel sits at its edges.
 - Motion interpolation for displays of 75 Hz and more
 - Replacement music from your own files
 - Two-player games over the network, with rollback
@@ -119,8 +119,10 @@ To try it on one computer, start `--host` and `--join 127.0.0.1` in two windows.
 - `tools/recomp.py` follows the control flow and emits C for every (address, register width) state it finds.
 - `src/core/cpu_ops.h` defines each instruction once, for both the generated code and the interpreter.
 - `src/core/exec.c` dispatches blocks; code the recompiler did not find falls back to the interpreter.
-- `src/core/widescreen.c` draws the extra columns from the level data in work RAM.
+- `src/core/widescreen.c` finds the extra columns: from the level data in work RAM in races, from fitting
+  parts of the picture in the menus.
 - `src/core/dsp.c` tracks which voices belong to the music, so that replaced songs can be left out of the mix.
+- `src/port/icon.c` makes the program's icon from the game's art during the build.
 - `src/port/net.c` runs frames with a guess of the remote input and replays them from a saved state if it was wrong.
 - `config/*.hints` lists entry points that cannot be found statically. To extend it, record a session with
   `headless ROM --interp --input ... --coverage FILE`, then run `recomp.py ROM --hints config/usa.hints --learn FILE`.
@@ -139,12 +141,13 @@ To try it on one computer, start `--host` and `--join 127.0.0.1` in two windows.
 
 ## Status
 
-First public preview. All tests pass for both regions on Linux and on Windows 11. Not tested so far: controllers and
-sound by ear, online play over the internet, tracks after the first, the shop, battle mode, the ending, and macOS.
+Early version. All tests pass for both regions on Windows 11, and passed on Linux before 0.0.1. Not tested so far:
+controllers and sound by ear, online play over the internet, complete races on tracks after the first, buying in the
+shop, battle mode, the ending, and macOS.
 
 ## Roadmap
 
-- HUD anchored to the edges in widescreen
+- Something better than the plain dark ground beside some tracks in widescreen
 - Coverage of all tracks, the shop, battle mode and the ending
 - Remaining song numbers for replacement music
 

@@ -1,8 +1,24 @@
 #pragma once
 #include "snes.h"
 
-void wide_configure(u8 *rom, int extra);     // columns per side; call after snes_init(), any time
-void wide_begin_frame(void);                 // decides whether this frame shows a race
-bool wide_active(void);                      // margins may be drawn; otherwise they stay black
-void wide_origin(int bg, int *wx, int *wy);  // track position of the current scroll registers
-u16 wide_tile(int bg, int wx, int wy);       // tilemap entry at a track position (pixels)
+void wide_configure(u8 *rom, int extra); // columns per side; call after snes_init(), any time
+void wide_begin_frame(void);             // finds out which screen this frame shows
+bool wide_active(void);                  // margins may be drawn; otherwise they stay black
+
+// Races
+bool wide_track(void);                                  // BG1 and BG2 show a track
+bool wide_origin(int bg, int line, int *wx, int *wy);   // track position of the left end of a line;
+                                                        // false when this line does not show the track
+u16 wide_tile(int bg, int wx, int wy);                  // tilemap entry at a track position (pixels)
+bool wide_letter(int tx, int ty, u16 *entry);           // BG3 to the right of the picture, in the demo
+int wide_panel_shift(int x, int line);                  // where a column of BG3 moves to
+
+bool wide_sprite_repeats(int slot, int tile);           // seen again every 256 columns
+
+// Menus
+bool wide_source(int bg, int *x, int *y); // where in the picture a pixel of the margins is taken from
+bool wide_whole_line(void);               // wide_source() is asked for the picture itself, too
+bool wide_whole_wall(void);               // BG2 is also shown on the lines where the game hides it
+int wide_sprite_shift(int x);             // where a sprite moves to
+bool wide_sprites(void);                  // sprites may be shown in the margins
+int wide_window(int x);                   // column to compare with the window registers

@@ -50,7 +50,7 @@
     },
     {
       "id": "aspect", "group": "Picture", "label": "Aspect ratio",
-      "help": "Wide formats show more of the track in races. Menus keep the original picture.",
+      "help": "Wide formats show more of the track in races. The menus fill the screen too.",
       "choices": [
         { "label": "4:3 (original)", "set": { "aspect": "4:3" } },
         { "label": "16:10", "set": { "aspect": "16:10" } },

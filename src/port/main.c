@@ -30,6 +30,7 @@ static char s_dir[1024];
 static const RomInfo *s_info;
 static u8 *s_rom;
 static int s_slot;
+#define TITLE "Biker Mice from Mars Recomp v" VERSION
 static char s_title[128];
 static Uint32 s_title_until;
 
@@ -310,7 +311,7 @@ int main(int argc, char **argv) {
   g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
 
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, s_cfg.smooth ? "linear" : "nearest");
-  s_win = SDL_CreateWindow(s_info->name, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 768, 672,
+  s_win = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 768, 672,
                            SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (s_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
   if (!s_win) return fail(SDL_GetError());
   if (!s_cfg.fullscreen) { fit_window(); SDL_SetWindowPosition(s_win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED); }
@@ -377,7 +378,7 @@ int main(int argc, char **argv) {
       }
     }
     const Uint8 *keys = SDL_GetKeyboardState(NULL);
-    if (s_title_until && SDL_TICKS_PASSED(SDL_GetTicks(), s_title_until)) { s_title_until = 0; SDL_SetWindowTitle(s_win, s_info->name); }
+    if (s_title_until && SDL_TICKS_PASSED(SDL_GetTicks(), s_title_until)) { s_title_until = 0; SDL_SetWindowTitle(s_win, TITLE); }
 
     double now = SDL_GetPerformanceCounter() / freq, period = 1 / fps;
     static double last_pass;
