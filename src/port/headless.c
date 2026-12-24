@@ -1,0 +1,98 @@
+// Headless runner used by the build and the tests: no window, no audio device.
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "../core/widescreen.h"
+#include "rom.h"
+
+static u32 hash(const void *p, size_t n, u32 h) {
+  const u8 *b = p;
+  while (n--) h = (h ^ *b++) * 16777619u;
+  return h;
+}
+
+// "frame:mask,frame:mask,...": the last entry at or before this frame is held.
+static u16 pad_at(const char *q, int frame) {
+  u16 pad = 0;
+  while (*q) {
+    char *e;
+    long at = strtol(q, &e, 0);
+    if (e == q || *e != ':') break;
+    long mask = strtol(e + 1, &e, 0);
+    if (at <= frame) pad = (u16)mask;
+    q = *e == ',' ? e + 1 : e;
+  }
+  return pad;
+}
+
+int main(int argc, char **argv) {
+  const char *rom_path = NULL, *cov = NULL, *shots = NULL, *script[2] = {"", ""}, *pcm = NULL, *wram = NULL;
+  int frames = 600, every = 0, hash_every = 0;
+  int extra = 0;
+  bool interp = false, stats = false;
+  for (int i = 1; i < argc; i++) {
+    #define OPT(n) !strcmp(argv[i], n) && i + 1 < argc
+    if (OPT("--frames")) frames = atoi(argv[++i]);
+    else if (OPT("--coverage")) cov = argv[++i];
+    else if (OPT("--input")) script[0] = argv[++i];
+    else if (OPT("--input2")) script[1] = argv[++i];
+    else if (OPT("--shots")) shots = argv[++i];
+    else if (OPT("--every")) every = atoi(argv[++i]);
+    else if (OPT("--hash")) hash_every = atoi(argv[++i]);
+    else if (OPT("--pcm")) pcm = argv[++i];
+    else if (OPT("--wram")) wram = argv[++i];
+    else if (OPT("--extra")) extra = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--no-sprite-limit")) g_opt.no_sprite_limit = true;
+    else if (!strcmp(argv[i], "--interp")) interp = true;
+    else if (!strcmp(argv[i], "--stats")) stats = true;
+    else rom_path = argv[i];
+  }
+  if (!rom_path) { fprintf(stderr, "usage: headless ROM [--frames N] [--interp] [--input f:mask,...] [--hash N]\n"); return 2; }
+  u8 *rom;
+  u32 size;
+  char err[512];
+  const RomInfo *info = rom_load(rom_path, &rom, &size, err, sizeof err);
+  if (!info) { fprintf(stderr, "%s\n", err); return 1; }
+  if (cov) g_coverage = calloc(1, 1 << 24);
+  snes_init(rom, size, info->pal);
+  wide_configure(rom, extra);
+  const RecompImage *image = interp ? NULL : rom_image(info);
+  if (!interp && !image) { fprintf(stderr, "this build has no recompiled code for %s\n", info->name); return 1; }
+  exec_init(image);
+  FILE *au = pcm ? fopen(pcm, "wb") : NULL;
+  char path[1024];
+  for (int n = 0; n < frames; n++) {
+    for (int p = 0; p < 2; p++) snes_set_input(p, pad_at(script[p], n));
+    snes_run_frame();
+    s16 buf[2048 * 2];
+    for (int k; (k = audio_read(buf, 2048)) > 0;) if (au) fwrite(buf, 4, k, au);
+    if (hash_every && n % hash_every == hash_every - 1) {
+      u32 h = hash(&g.a, 14, 2166136261u);
+      h = hash(&g.clk, sizeof g.clk, h); h = hash(g.wram, sizeof g.wram, h); h = hash(g.vram, sizeof g.vram, h);
+      h = hash(g.cgram, sizeof g.cgram, h); h = hash(g.oam, sizeof g.oam, h); h = hash(g.apu.ram, sizeof g.apu.ram, h);
+      printf("%d %08x\n", n + 1, hash(g_fb, sizeof g_fb, h));
+    }
+    if (shots && every && n % every == every - 1) {
+      int w = SCREEN_W + 2 * g_opt.extra, h = ppu_height();
+      snprintf(path, sizeof path, "%s_%05d.ppm", shots, n + 1);
+      FILE *o = fopen(path, "wb");
+      fprintf(o, "P6 %d %d 255\n", w, h);
+      for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { u32 c = g_fb[y][x]; fputc(c >> 16 & 255, o); fputc(c >> 8 & 255, o); fputc(c & 255, o); }
+      fclose(o);
+    }
+  }
+  if (au) fclose(au);
+  if (wram) { FILE *o = fopen(wram, "wb"); fwrite(g.wram, 1, sizeof g.wram, o); fclose(o); }
+  if (cov) { // merge with an existing file so several play-throughs can be accumulated
+    static u8 seen[1 << 24];
+    FILE *o = fopen(cov, "r");
+    unsigned a, m;
+    if (o) { while (fscanf(o, "%x %x", &a, &m) == 2) seen[a & 0xffffff] |= m; fclose(o); }
+    o = fopen(cov, "w");
+    for (u32 i = 0; i < 1 << 24; i++) if ((g_coverage[i] |= seen[i])) fprintf(o, "%06x %x\n", i, g_coverage[i]);
+    fclose(o);
+  }
+  if (stats) fprintf(stderr, "interpreted instructions: %llu, recompiled calls: %llu, frames: %d\n",
+                     (unsigned long long)g_interp_steps, (unsigned long long)g_recomp_calls, frames);
+  return 0;
+}

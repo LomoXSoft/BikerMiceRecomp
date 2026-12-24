@@ -1,0 +1,87 @@
+cmake_minimum_required(VERSION 3.16)
+project(BikerMiceRecomp C)
+
+set(CMAKE_C_STANDARD 11)
+set(CMAKE_C_EXTENSIONS ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+  set(CMAKE_BUILD_TYPE Release)
+endif()
+if(NOT CMAKE_C_COMPILER_ID MATCHES "GNU|Clang")
+  message(FATAL_ERROR "GCC or Clang is required (on Windows use MSYS2/MinGW or clang).")
+endif()
+
+option(BUILD_GAME "Build the SDL2 game executable" ON)
+set(ROM_USA "${CMAKE_SOURCE_DIR}/roms/usa.sfc" CACHE FILEPATH "Your dump of the USA cartridge")
+set(ROM_EUR "${CMAKE_SOURCE_DIR}/roms/eur.sfc" CACHE FILEPATH "Your dump of the European cartridge")
+set(SHARDS 8)
+
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+
+# ---- recompiled code: one image per ROM the user provides ---------------------
+set(GEN ${CMAKE_BINARY_DIR}/gen)
+set(GEN_SOURCES)
+set(IMAGE_DECLS "")
+set(IMAGE_REFS "")
+function(add_image tag rom sha1)
+  set(outputs ${GEN}/recomp_${tag}.c)
+  math(EXPR last "${SHARDS} - 1")
+  foreach(i RANGE ${last})
+    list(APPEND outputs ${GEN}/recomp_${tag}_${i}.c)
+  endforeach()
+  add_custom_command(OUTPUT ${outputs}
+    COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/recomp.py ${rom} --sha1 ${sha1} --tag ${tag}
+            --hints ${CMAKE_SOURCE_DIR}/config/${tag}.hints
+            --live ${CMAKE_SOURCE_DIR}/config/${tag}.live --out ${GEN} --shards ${SHARDS}
+    DEPENDS ${CMAKE_SOURCE_DIR}/tools/recomp.py ${CMAKE_SOURCE_DIR}/config/${tag}.hints
+            ${CMAKE_SOURCE_DIR}/config/${tag}.live ${rom}
+    COMMENT "Recompiling ${tag} ROM" VERBATIM)
+  set(GEN_SOURCES ${GEN_SOURCES} ${outputs} PARENT_SCOPE)
+  set(IMAGE_DECLS "${IMAGE_DECLS}extern const RecompImage g_recomp_${tag};\n" PARENT_SCOPE)
+  set(IMAGE_REFS "${IMAGE_REFS}&g_recomp_${tag}, " PARENT_SCOPE)
+  message(STATUS "Recompiling ${tag} from ${rom}")
+endfunction()
+if(EXISTS "${ROM_USA}")
+  add_image(usa "${ROM_USA}" 3ea3d8b7cf36eba21a9b180a80b645ee0e221bc0)
+endif()
+if(EXISTS "${ROM_EUR}")
+  add_image(eur "${ROM_EUR}" 6c96e44379ee4cef5556b52cb8205b4a8d50a09b)
+endif()
+if(NOT GEN_SOURCES)
+  message(FATAL_ERROR "No ROM found. Put your own dump at roms/usa.sfc or roms/eur.sfc, or pass -DROM_USA=/path or -DROM_EUR=/path.")
+endif()
+file(CONFIGURE OUTPUT ${GEN}/images.c CONTENT
+  "#include \"snes.h\"\n@IMAGE_DECLS@const RecompImage *const g_recomp_images[] = {@IMAGE_REFS@0};\n" @ONLY)
+
+add_library(core STATIC src/core/apu.c src/core/bus.c src/core/dsp.c src/core/exec.c src/core/interp.c src/core/ppu.c src/core/widescreen.c
+  src/port/rom.c ${GEN}/images.c ${GEN_SOURCES})
+# The generated files are large; -O1 keeps the build short and is far more than fast enough.
+set_source_files_properties(${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
+target_include_directories(core PUBLIC src/core)
+target_compile_options(core PRIVATE -Wall -Wextra -Wno-unused-label)
+if(UNIX)
+  target_link_libraries(core PUBLIC m)
+endif()
+
+add_executable(headless src/port/headless.c)
+target_link_libraries(headless PRIVATE core)
+
+if(BUILD_GAME)
+  find_package(SDL2 REQUIRED)
+  add_executable(bikermice src/port/main.c src/port/config.c)
+  target_link_libraries(bikermice PRIVATE core)
+  if(TARGET SDL2::SDL2main)
+    target_link_libraries(bikermice PRIVATE SDL2::SDL2main)
+  endif()
+  target_link_libraries(bikermice PRIVATE SDL2::SDL2)
+endif()
+
+enable_testing()
+foreach(tag usa eur)
+  string(TOUPPER ${tag} T)
+  if(EXISTS "${ROM_${T}}")
+    foreach(script attract race menus)
+      add_test(NAME lockstep_${tag}_${script}
+        COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/lockstep.py $<TARGET_FILE:headless> ${ROM_${T}} ${script})
+    endforeach()
+  endif()
+endforeach()

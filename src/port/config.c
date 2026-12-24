@@ -1,0 +1,100 @@
+#include "config.h"
+#include <stddef.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static const char *const k_btn[BTN_COUNT] = {"b", "y", "select", "start", "up", "down", "left", "right", "a", "x", "l", "r"};
+
+typedef struct { const char *name; enum { T_BOOL, T_INT, T_STR } type; size_t ofs, size; int lo, hi; const char *help; } Field;
+#define F(n, t, lo, hi, help) {#n, t, offsetof(Config, n), sizeof(((Config *)0)->n), lo, hi, help}
+static const Field k_fields[] = {
+  F(rom, T_STR, 0, 0, "ROM to start; empty = look for roms/usa.sfc, then roms/eur.sfc"),
+  F(aspect, T_STR, 0, 0, "4:3 (original picture), 16:10, 16:9 or 21:9; wide formats extend the track view"),
+  F(square_pixels, T_BOOL, 0, 1, "1 = square pixels, 0 = 8:7 pixels as on a television"),
+  F(integer_scale, T_BOOL, 0, 1, "only use whole-number scaling"),
+  F(smooth, T_BOOL, 0, 1, "bilinear filtering"),
+  F(fullscreen, T_BOOL, 0, 1, NULL),
+  F(window_scale, T_INT, 1, 10, NULL),
+  F(vsync, T_BOOL, 0, 1, NULL),
+  F(no_sprite_limit, T_BOOL, 0, 1, "lift the 32 sprites per line limit (less flicker)"),
+  F(volume, T_INT, 0, 100, NULL),
+  F(auto_resume, T_BOOL, 0, 1, "save on exit and continue there on the next start"),
+  F(rewind_seconds, T_INT, 0, 120, "0 = off; about 2.7 MB per second"),
+  F(fast_forward, T_INT, 2, 16, "speed while fast forward is held"),
+};
+enum { NFIELDS = sizeof k_fields / sizeof *k_fields };
+
+static void set_str(char *dst, size_t n, const char *src) { snprintf(dst, n, "%s", src); }
+
+void config_defaults(Config *c) {
+  static const char *const keys[BTN_COUNT] = {"Z", "A", "Right Shift", "Return", "Up", "Down", "Left", "Right", "X", "S", "Q", "W"};
+  static const char *const pads[BTN_COUNT] = {"a", "x", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "b", "y", "leftshoulder", "rightshoulder"};
+  memset(c, 0, sizeof *c);
+  set_str(c->aspect, sizeof c->aspect, "16:9");
+  c->vsync = c->no_sprite_limit = true;
+  c->window_scale = 3;
+  c->volume = 80;
+  c->rewind_seconds = 20;
+  c->fast_forward = 4;
+  for (int b = 0; b < BTN_COUNT; b++) {
+    set_str(c->key[0][b], sizeof c->key[0][b], keys[b]);
+    set_str(c->pad[b], sizeof c->pad[b], pads[b]);
+  }
+}
+
+static char *trim(char *s) {
+  while (*s == ' ' || *s == '\t') s++;
+  char *e = s + strlen(s);
+  while (e > s && strchr(" \t\r\n", e[-1])) *--e = 0;
+  return s;
+}
+
+static void assign(Config *c, const char *name, const char *value) {
+  for (int i = 0; i < NFIELDS; i++) {
+    const Field *f = &k_fields[i];
+    if (strcmp(name, f->name)) continue;
+    void *p = (char *)c + f->ofs;
+    if (f->type == T_STR) { set_str(p, f->size, value); return; }
+    int v = atoi(value);
+    v = v < f->lo ? f->lo : v > f->hi ? f->hi : v;
+    if (f->type == T_BOOL) *(bool *)p = v; else *(int *)p = v;
+    return;
+  }
+  for (int b = 0; b < BTN_COUNT; b++) {
+    if (!strncmp(name, "p1.", 3) && !strcmp(name + 3, k_btn[b])) set_str(c->key[0][b], sizeof c->key[0][b], value);
+    if (!strncmp(name, "p2.", 3) && !strcmp(name + 3, k_btn[b])) set_str(c->key[1][b], sizeof c->key[1][b], value);
+    if (!strncmp(name, "pad.", 4) && !strcmp(name + 4, k_btn[b])) set_str(c->pad[b], sizeof c->pad[b], value);
+  }
+}
+
+bool config_load(Config *c, const char *path) {
+  FILE *f = fopen(path, "r");
+  if (!f) return false;
+  char line[1200];
+  while (fgets(line, sizeof line, f)) {
+    char *s = trim(line), *eq = strchr(s, '=');
+    if (*s == '#' || !eq) continue;
+    *eq = 0;
+    assign(c, trim(s), trim(eq + 1));
+  }
+  fclose(f);
+  return true;
+}
+
+bool config_save(const Config *c, const char *path) {
+  FILE *f = fopen(path, "w");
+  if (!f) return false;
+  for (int i = 0; i < NFIELDS; i++) {
+    const Field *d = &k_fields[i];
+    const void *p = (const char *)c + d->ofs;
+    if (d->help) fprintf(f, "# %s\n", d->help);
+    if (d->type == T_STR) fprintf(f, "%s = %s\n", d->name, (const char *)p);
+    else fprintf(f, "%s = %d\n", d->name, d->type == T_BOOL ? *(const bool *)p : *(const int *)p);
+  }
+  fprintf(f, "\n# keyboard, SDL key names\n");
+  for (int p = 0; p < 2; p++) for (int b = 0; b < BTN_COUNT; b++) fprintf(f, "p%d.%s = %s\n", p + 1, k_btn[b], c->key[p][b]);
+  fprintf(f, "\n# game controllers, SDL button names; the first pad is player 1, the second player 2\n");
+  for (int b = 0; b < BTN_COUNT; b++) fprintf(f, "pad.%s = %s\n", k_btn[b], c->pad[b]);
+  return fclose(f) == 0;
+}

@@ -1,0 +1,18 @@
+#pragma once
+#include <stdbool.h>
+
+enum { BTN_B, BTN_Y, BTN_SELECT, BTN_START, BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_X, BTN_L, BTN_R, BTN_COUNT };
+
+typedef struct {
+  char rom[1024];
+  char aspect[8];       // 4:3, 16:10, 16:9 or 21:9
+  bool square_pixels;   // false: 8:7 pixels like on a CRT
+  bool integer_scale, smooth, fullscreen, vsync, no_sprite_limit, auto_resume;
+  int window_scale, volume, rewind_seconds, fast_forward;
+  char key[2][BTN_COUNT][32]; // SDL key names
+  char pad[BTN_COUNT][32];    // SDL game controller button names
+} Config;
+
+void config_defaults(Config *c);
+bool config_load(Config *c, const char *path); // false when the file does not exist
+bool config_save(const Config *c, const char *path);

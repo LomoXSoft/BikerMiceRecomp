@@ -1,0 +1,10 @@
+# Horizontal visibility tests of the sprite assembler: CMP #right, CMP #left.
+# Widened by src/core/widescreen.c.
+809fa9
+809fae
+80a021
+80a026
+80a07d
+80a082
+80a0f5
+80a0fa

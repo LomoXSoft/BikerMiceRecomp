@@ -1,0 +1,10 @@
+build*/
+roms/
+*.sfc
+*.smc
+*.fig
+*.swc
+*.srm
+*.state
+gen/
+__pycache__/
