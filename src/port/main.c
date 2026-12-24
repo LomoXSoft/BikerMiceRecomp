@@ -11,6 +11,12 @@
 #include "music.h"
 #include "net.h"
 #include "rom.h"
+#ifdef _WIN32
+#include <direct.h>
+#define mkdir(path, mode) _mkdir(path)
+#else
+#include <sys/stat.h>
+#endif
 
 enum { OUT_RATE = 48000, REWIND_STEP = 6, MAX_FRAME_AUDIO = 2048 };
 
@@ -255,6 +261,19 @@ static const RomInfo *find_rom(const char *arg, u32 *size, char *err, size_t n) 
   return r;
 }
 
+// Where settings, save states and music are kept. RecompLauncher names a folder of its own.
+static void find_data_dir(void) {
+  const char *launcher = getenv("RECOMPLAUNCHER_DATA");
+  if (launcher && *launcher) {
+    mkdir(launcher, 0755); // fine if it exists
+    snprintf(s_dir, sizeof s_dir, "%s/", launcher);
+    return;
+  }
+  char *pref = SDL_GetPrefPath("", "BikerMiceRecomp");
+  snprintf(s_dir, sizeof s_dir, "%s", pref ? pref : "");
+  SDL_free(pref);
+}
+
 int main(int argc, char **argv) {
   const char *rom_arg = NULL;
   const char *join = NULL;
@@ -271,9 +290,7 @@ int main(int argc, char **argv) {
     // no sound card is not a reason to refuse to start
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER)) return fail(SDL_GetError());
   }
-  char *pref = SDL_GetPrefPath("", "BikerMiceRecomp");
-  snprintf(s_dir, sizeof s_dir, "%s", pref ? pref : "");
-  SDL_free(pref);
+  find_data_dir();
   char ini[1100], err[1500];
   snprintf(ini, sizeof ini, "%sbikermice.ini", s_dir);
   config_defaults(&s_cfg);

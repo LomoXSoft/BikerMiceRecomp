@@ -1,0 +1,129 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "Biker Mice from Mars Recomp",
+  "repo": "LomoXSoft/BikerMiceRecomp",
+  "start": {
+    "program": ["game/bikermice.exe"]
+  },
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your Biker Mice from Mars cartridge dump for SNES, USA or Europe (.sfc, .smc or .zip)",
+      "help": "The game is built on your PC from it. About 2 GB must be free; the first build downloads about 270 MB of free tools.",
+      "formats": [{ "type": "file", "extensions": ["sfc", "smc", "zip"] }],
+      "dumps": [
+        { "name": "USA", "size": 1048576, "crc32": "4e8b2ecb" },
+        { "name": "Europe", "size": 1048576, "crc32": "1a06db31" }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["prepare.bat"],
+    "args": ["--dir={install}", "--game={input:game}"],
+    "label": "Building the game from your cartridge dump",
+    "done": ["{install}/game/bikermice.exe", "{install}/game/SDL2.dll"],
+    "keeps_copy": true,
+    "options": [
+      {
+        "id": "delete_build_files",
+        "label": "Delete the build tools after building",
+        "note": "Frees disk space. Every update then downloads them again (about 270 MB).",
+        "default": false,
+        "args": ["--delete-build-files"]
+      }
+    ]
+  },
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{data}/bikermice.ini" }] }
+  ],
+  "groups": [{ "id": "Picture" }, { "id": "Sound" }, { "id": "Game" }],
+  "settings": [
+    {
+      "id": "fullscreen", "group": "Picture", "label": "Display",
+      "help": "F11 switches while playing.",
+      "choices": [
+        { "label": "Window", "set": { "fullscreen": "0" } },
+        { "label": "Fullscreen", "set": { "fullscreen": "1" } }
+      ],
+      "defaults": { "fullscreen": "0" }
+    },
+    {
+      "id": "aspect", "group": "Picture", "label": "Aspect ratio",
+      "help": "Wide formats show more of the track in races. Menus keep the original picture.",
+      "choices": [
+        { "label": "4:3 (original)", "set": { "aspect": "4:3" } },
+        { "label": "16:10", "set": { "aspect": "16:10" } },
+        { "label": "16:9", "set": { "aspect": "16:9" } },
+        { "label": "21:9", "set": { "aspect": "21:9" } }
+      ],
+      "defaults": { "aspect": "16:9" }
+    },
+    {
+      "id": "interpolate", "group": "Picture", "label": "Smooth motion",
+      "help": "Draws extra pictures between frames on displays of 75 Hz and more. Adds one frame of delay.",
+      "choices": [
+        { "label": "On", "set": { "interpolate": "1" } },
+        { "label": "Off", "set": { "interpolate": "0" } }
+      ],
+      "defaults": { "interpolate": "1" }
+    },
+    {
+      "id": "sprites", "group": "Picture", "label": "Sprite flicker",
+      "help": "The console can only draw 32 sprites on a line, so some flicker.",
+      "choices": [
+        { "label": "Reduced", "set": { "no_sprite_limit": "1" } },
+        { "label": "As on the console", "set": { "no_sprite_limit": "0" } }
+      ],
+      "defaults": { "no_sprite_limit": "1" }
+    },
+    {
+      "id": "smooth", "group": "Picture", "label": "Scaling",
+      "choices": [
+        { "label": "Sharp pixels", "set": { "smooth": "0" } },
+        { "label": "Smooth", "set": { "smooth": "1" } }
+      ],
+      "defaults": { "smooth": "0" }
+    },
+    {
+      "id": "vsync", "group": "Picture", "label": "V-Sync",
+      "choices": [
+        { "label": "On", "set": { "vsync": "1" } },
+        { "label": "Off", "set": { "vsync": "0" } }
+      ],
+      "defaults": { "vsync": "1" }
+    },
+    {
+      "id": "volume", "group": "Sound", "label": "Volume",
+      "slider": { "key": "volume", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "volume": "80" }
+    },
+    {
+      "id": "music_volume", "group": "Sound", "label": "Replacement music volume",
+      "help": "For your own music files in the music folder, relative to the game's sound.",
+      "slider": { "key": "music_volume", "min": 0, "max": 200, "step": 5, "format": "%.0f" },
+      "defaults": { "music_volume": "100" }
+    },
+    {
+      "id": "auto_resume", "group": "Game", "label": "Continue where you left off",
+      "help": "Saves when you quit and continues there on the next start.",
+      "choices": [
+        { "label": "Off", "set": { "auto_resume": "0" } },
+        { "label": "On", "set": { "auto_resume": "1" } }
+      ],
+      "defaults": { "auto_resume": "0" }
+    }
+  ],
+  "saves": ["{data}/*.state"],
+  "folders": {
+    "game": [{ "path": "{install}/game" }],
+    "data": [{ "path": "{data}" }],
+    "logs": [{ "path": "{install}" }]
+  },
+  "actions": [
+    { "id": "open_data", "label": "Open saves folder", "help": "Save states and settings. Put replacement music into a folder named music in here.", "open": "data" },
+    { "id": "open_logs", "label": "Open log folder", "help": "install.log from the setup.", "open": "logs" }
+  ],
+  "mods": false,
+  "system": { "windows": { "version": "10.0.18362" } }
+}

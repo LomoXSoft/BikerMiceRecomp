@@ -14,6 +14,20 @@ code derived from the ROM.
 | USA | `3ea3d8b7cf36eba21a9b180a80b645ee0e221bc0` |
 | Europe | `6c96e44379ee4cef5556b52cb8205b4a8d50a09b` |
 
+## Install on Windows
+
+Windows 10 or 11 (64-bit), about 2 GB of free space and your own dump (`.sfc`, `.smc`, or a `.zip` with one inside).
+
+- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.1-Windows-x64.zip` from the
+  [releases](https://github.com/LomoXSoft/BikerMiceRecomp/releases), asks for your dump and builds the game. Picture and
+  sound settings are on the game's page. Saves and settings stay in the launcher's data folder for the game.
+- **Without it:** unpack the same ZIP into a folder of your own and double-click `install.bat`. Then play
+  `game\bikermice.exe`. To update, unpack the new ZIP over the folder and run `install.bat` again.
+
+The first build downloads about 270 MB of free build tools (llvm-mingw, CMake, Ninja, Python, SDL2) from their official
+sources into the game's folder, each checked against a fixed SHA-256. Nothing is installed in Windows and no admin
+rights are needed. If it fails, the reason is in `install.log`. **Never attach ROMs or built games to an issue.**
+
 ## Building
 
 Requires CMake 3.16+, Python 3, SDL2 and GCC or Clang (on Windows: MSYS2/MinGW).
@@ -70,7 +84,8 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 | F11, Ctrl+R, Esc | fullscreen, reset, quit |
 
 Everything else is in `bikermice.ini`, created on first start in the user data directory
-(`~/.local/share/BikerMiceRecomp` on Linux, `%APPDATA%\BikerMiceRecomp` on Windows).
+(`~/.local/share/BikerMiceRecomp` on Linux, `%APPDATA%\BikerMiceRecomp` on Windows, or the folder in the environment
+variable `RECOMPLAUNCHER_DATA`).
 
 ## Replacement music
 
@@ -124,13 +139,16 @@ To try it on one computer, start `--host` and `--join 127.0.0.1` in two windows.
 
 ## Status
 
-All tests pass for both regions on Linux. The Windows build was cross-compiled and has only been run under Wine
-(USA: same results as Linux, and an online session between a Windows and a Linux process); it has not run on a real
-Windows system yet. Not tested so far: controllers and sound by ear, high refresh rate displays, online play over
-the internet, tracks after the first, and macOS.
+First public preview. All tests pass for both regions on Linux and on Windows 11. Not tested so far: controllers and
+sound by ear, online play over the internet, tracks after the first, the shop, battle mode, the ending, and macOS.
 
 ## Roadmap
 
 - HUD anchored to the edges in widescreen
 - Coverage of all tracks, the shop, battle mode and the ending
 - Remaining song numbers for replacement music
+
+## License
+
+The code of this project is under the [GPL-3.0](LICENSE). `third_party/stb_vorbis.c` is public domain or MIT, see the
+file. Biker Mice from Mars is a trademark of its respective owners; this project is not affiliated with them.

@@ -8,3 +8,6 @@ roms/
 *.state
 gen/
 __pycache__/
+/game/
+/dist/
+/install.log
