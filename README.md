@@ -36,6 +36,13 @@ Install [MSYS2](https://www.msys2.org), open its **UCRT64** terminal and run:
     cp /ucrt64/bin/SDL2.dll build/
     ./build/bikermice.exe
 
+LLVM's clang works as well, together with the Visual Studio Build Tools, CMake, Ninja, Python and the `VC` development
+package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, with `$sdl` set to the unpacked package:
+
+    cmake -S . -B build -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_RC_COMPILER=llvm-rc "-DSDL2_DIR=$sdl/cmake"
+    cmake --build build
+    copy $sdl/lib/x64/SDL2.dll build
+
 `build/bikermice.exe` and `build/SDL2.dll` are all that is needed to run the game. Visual Studio's compiler is not supported.
 `cmake-mingw.cmake` cross-compiles the same program on Linux.
 

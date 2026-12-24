@@ -1,5 +1,6 @@
 // Scanline renderer for the S-PPU. Every line can be drawn with extra columns on
 // both sides of the original 256-pixel picture (g_opt.extra).
+#include <stdlib.h>
 #include <string.h>
 #include "snes.h"
 #include "widescreen.h"
@@ -338,16 +339,19 @@ static void render_line(int line) {
 #define REGS_OFS offsetof(Snes, inidisp)
 #define REGS_SIZE (offsetof(Snes, hlatch) - REGS_OFS)
 enum { MAX_LISTS = 4, UPLOAD_LINES = 8 };
+typedef struct { int dx, dy; bool known; } Motion; // since the previous frame
 typedef struct {
   u8 regs[MAX_H + 1][REGS_SIZE];
   u16 cgram[MAX_H + 1][256]; // menus change colors from line to line
   // The two-player split screen loads a second sprite list for the lower view.
-  struct { int line; u8 oam[544]; } lists[MAX_LISTS];
+  struct { int line; u8 oam[544]; Motion motion[128]; } lists[MAX_LISTS];
   int num_lists;
 } Recording;
 static Recording s_rec[2];
 static int s_cur;
 enum { MAX_MOTION = 32 }; // larger steps are cuts, not motion
+
+static void track_sprites(void);
 
 static void record_line(int line) {
   if (line == 1) s_rec[s_cur ^= 1].num_lists = 0;
@@ -363,6 +367,7 @@ static void record_line(int line) {
   }
   memcpy(rec->regs[line], (u8 *)&g + REGS_OFS, REGS_SIZE);
   memcpy(rec->cgram[line], g.cgram, sizeof g.cgram);
+  if (line == ppu_height()) track_sprites();
 }
 
 static int wrap(int d, int period) { d &= period - 1; return d >= period / 2 ? d - period : d; }
@@ -376,11 +381,39 @@ static Obj get_obj(const u8 *oam, int i) {
   return o;
 }
 
-// The game re-sorts its sprites every frame. A sprite is followed by its picture
-// first; pieces whose picture changed move along with their neighbour in the list.
-static void interpolate_sprites(const u8 *prev, const u8 *cur, double back) {
-  bool used[128] = {0}, known[128] = {0};
-  int dx[128] = {0}, dy[128] = {0};
+// The game re-sorts its sprites every frame, so a sprite is followed by its picture
+// number. That alone is not enough for the bikes: when one changes its pose, the same
+// numbers stand for other pieces in other places. The pieces of an object are therefore
+// moved together: as they agree, or else as the object moved in the frame before.
+enum { PIECE_REACH = 24 }; // distance between neighbouring pieces of an object, at most
+static int distance(const Obj *a, const Obj *b) { // of the larger axis
+  int x = abs(wrap(a->x - b->x, 512)), y = abs(wrap(a->y - b->y, 256));
+  return x > y ? x : y;
+}
+static bool same_palette(const Obj *a, const Obj *b) { return !((a->key ^ b->key) & 0x0e00); }
+static bool similar(const Motion *a, const Motion *b) { return abs(a->dx - b->dx) <= 4 && abs(a->dy - b->dy) <= 4; }
+
+static Motion object_motion(const Obj *piece, const Motion *found, int n, const Obj *prev, const Motion *before) {
+  Motion most = {0}, last = {0};
+  int votes = 0, nearest = PIECE_REACH + 1;
+  for (int i = 0; i < n; i++) {
+    int same = 0;
+    for (int k = 0; k < n; k++) same += found[i].known && found[k].known && found[i].dx == found[k].dx && found[i].dy == found[k].dy;
+    if (same > votes) { votes = same; most = found[i]; }
+  }
+  if (votes == n) return most;
+  for (int k = 0; k < 128; k++)
+    for (int i = 0; before[k].known && i < n; i++) {
+      if (!same_palette(&prev[k], &piece[i])) break;
+      int d = distance(&prev[k], &piece[i]);
+      if (d < nearest) { nearest = d; last = before[k]; }
+    }
+  return votes * 2 > n && last.known && similar(&most, &last) ? most : last;
+}
+
+static void track_list(const u8 *prev, const Motion *before, const u8 *cur, Motion *motion) {
+  bool used[128] = {0};
+  Motion found[128] = {{0}};
   Obj a[128], b[128];
   for (int i = 0; i < 128; i++) { a[i] = get_obj(prev, i); b[i] = get_obj(cur, i); }
   for (int i = 0; i < 128; i++) {
@@ -388,27 +421,42 @@ static void interpolate_sprites(const u8 *prev, const u8 *cur, double back) {
     int best = -1, best_d = 2 * MAX_MOTION;
     for (int k = 0; k < 128; k++) {
       if (used[k] || !a[k].visible || a[k].key != b[i].key || a[k].size != b[i].size) continue;
-      int ex = wrap(b[i].x - a[k].x, 512), ey = wrap(b[i].y - a[k].y, 256);
-      if (ex < 0) ex = -ex;
-      if (ey < 0) ey = -ey;
+      int ex = abs(wrap(b[i].x - a[k].x, 512)), ey = abs(wrap(b[i].y - a[k].y, 256));
       if (ex <= MAX_MOTION && ey <= MAX_MOTION && ex + ey < best_d) { best = k; best_d = ex + ey; }
     }
     if (best < 0) continue;
-    used[best] = known[i] = true;
-    dx[i] = wrap(b[i].x - a[best].x, 512);
-    dy[i] = wrap(b[i].y - a[best].y, 256);
+    used[best] = true;
+    found[i] = (Motion){wrap(b[i].x - a[best].x, 512), wrap(b[i].y - a[best].y, 256), true};
   }
-  #define SAME_OBJECT(i, k) ((b[i].key & 0xce00) == (b[k].key & 0xce00) && b[k].visible)
-  for (int i = 1; i < 128; i++)
-    if (!known[i] && known[i - 1] && SAME_OBJECT(i, i - 1)) { known[i] = true; dx[i] = dx[i - 1]; dy[i] = dy[i - 1]; }
-  for (int i = 126; i >= 0; i--)
-    if (!known[i] && known[i + 1] && SAME_OBJECT(i, i + 1)) { known[i] = true; dx[i] = dx[i + 1]; dy[i] = dy[i + 1]; }
+  for (int i = 0, end; i < 128; i = end) {
+    end = i + 1;
+    if (!b[i].visible) { motion[i] = (Motion){0}; continue; }
+    // an object is a run of neighbours in the list that also touch on the screen
+    for (bool touches = true; touches && end < 128 && b[end].visible && same_palette(&b[i], &b[end]); end += touches) {
+      touches = false;
+      for (int k = i; k < end && !touches; k++) touches = distance(&b[k], &b[end]) <= PIECE_REACH;
+    }
+    Motion m = object_motion(b + i, found + i, end - i, a, before);
+    for (int k = i; k < end; k++) motion[k] = m;
+  }
+}
+
+static void track_sprites(void) {
+  const Recording *was = &s_rec[s_cur ^ 1];
+  Recording *is = &s_rec[s_cur];
+  for (int l = 0; l < is->num_lists; l++)
+    if (was->num_lists == is->num_lists) track_list(was->lists[l].oam, was->lists[l].motion, is->lists[l].oam, is->lists[l].motion);
+    else memset(is->lists[l].motion, 0, sizeof is->lists[l].motion);
+}
+
+static void interpolate_sprites(const u8 *cur, const Motion *motion, double back) {
   memcpy(g.oam, cur, sizeof g.oam);
   for (int i = 0; i < 128; i++) {
-    if (!known[i]) continue;
-    int x = (b[i].x - round_div(dx[i] * back)) & 0x1ff;
+    if (!motion[i].known) continue;
+    Obj o = get_obj(cur, i);
+    int x = (o.x - round_div(motion[i].dx * back)) & 0x1ff;
     g.oam[i * 4] = (u8)x;
-    g.oam[i * 4 + 1] = (u8)(b[i].y - round_div(dy[i] * back));
+    g.oam[i * 4 + 1] = (u8)(o.y - round_div(motion[i].dy * back));
     u8 *hi = &g.oam[512 + (i >> 2)];
     int bit = (i & 3) * 2;
     *hi = (*hi & ~(1 << bit)) | (x >> 8) << bit;
@@ -423,12 +471,11 @@ void ppu_interpolate(double t) {
   memcpy(regs, (u8 *)&g + REGS_OFS, REGS_SIZE);
   memcpy(oam, g.oam, sizeof oam);
   memcpy(cgram, g.cgram, sizeof cgram);
-  const Recording *was = &s_rec[s_cur ^ 1], *is = &s_rec[s_cur];
+  const Recording *is = &s_rec[s_cur];
   int h = ppu_height(), list = 0;
   for (int line = 1; line <= h; line++) {
     if (list < is->num_lists && is->lists[list].line <= line) {
-      const u8 *now = is->lists[list].oam;
-      interpolate_sprites(was->num_lists == is->num_lists ? was->lists[list].oam : now, now, back);
+      interpolate_sprites(is->lists[list].oam, is->lists[list].motion, back);
       list++;
     }
     const u8 *prev = s_rec[s_cur ^ 1].regs[line], *cur = s_rec[s_cur].regs[line];
