@@ -10,6 +10,9 @@ bool wide_track(void);                                  // BG1 and BG2 show a tr
 bool wide_origin(int bg, int line, int *wx, int *wy);   // track position of the left end of a line;
                                                         // false when this line does not show the track
 u16 wide_tile(int bg, int wx, int wy);                  // tilemap entry at a track position (pixels)
+bool wide_scenery(int bg, int wx, int wy, u16 *entry);  // the same for what is added to empty ground
+int wide_depth_color(void);                             // caves: colour of the depth, or -1
+u16 wide_depth_tile(int wx, int wy);                    // tile that is seen faintly in it
 bool wide_letter(int tx, int ty, u16 *entry);           // BG3 to the right of the picture, in the demo
 int wide_panel_shift(int x, int line);                  // where a column of BG3 moves to
 
@@ -18,6 +21,9 @@ bool wide_sprite_repeats(int slot, int tile);           // seen again every 256 
 // Menus
 bool wide_source(int bg, int *x, int *y); // where in the picture a pixel of the margins is taken from
 bool wide_whole_line(void);               // wide_source() is asked for the picture itself, too
+bool wide_picture(void);                  // a picture of this project replaces the wall of the shop
+bool wide_wall(int bg, int px, u16 entry, u16 color); // a pixel of a layer belongs to that wall
+int wide_picture_color(int x, int line);  // the picture at a pixel of the screen, or -1
 bool wide_whole_wall(void);               // BG2 is also shown on the lines where the game hides it
 int wide_sprite_shift(int x);             // where a sprite moves to
 bool wide_sprites(void);                  // sprites may be shown in the margins

@@ -18,7 +18,7 @@ code derived from the ROM.
 
 Windows 10 or 11 (64-bit), about 2 GB of free space and your own dump (`.sfc`, `.smc`, or a `.zip` with one inside).
 
-- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.2-Windows-x64.zip` from the
+- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.3-Windows-x64.zip` from the
   [releases](https://github.com/LomoXSoft/BikerMiceRecomp/releases), asks for your dump and builds the game. Picture and
   sound settings are on the game's page. Saves and settings stay in the launcher's data folder for the game.
 - **Without it:** unpack the same ZIP into a folder of your own and double-click `install.bat`. Then play
@@ -81,6 +81,7 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 | Backspace / Tab | rewind / fast forward (hold) |
 | P, O | pause, advance one frame |
 | F2 / F3 / F4 | widescreen / sprite limit / motion interpolation |
+| F6 | new artwork: the garage around the shop, in widescreen with one player |
 | F11, Ctrl+R, Esc | fullscreen, reset, quit |
 
 Everything else is in `bikermice.ini`, created on first start in the user data directory
@@ -121,6 +122,8 @@ To try it on one computer, start `--host` and `--join 127.0.0.1` in two windows.
 - `src/core/exec.c` dispatches blocks; code the recompiler did not find falls back to the interpreter.
 - `src/core/widescreen.c` finds the extra columns: from the level data in work RAM in races, from fitting
   parts of the picture in the menus.
+- `src/core/scenery.c` fills the ground that some tracks leave empty, with copies of what the track consists of.
+- `art/` holds the pictures of this project; `tools/art.py` turns them into C during the build.
 - `src/core/dsp.c` tracks which voices belong to the music, so that replaced songs can be left out of the mix.
 - `src/port/icon.c` makes the program's icon from the game's art during the build.
 - `src/port/net.c` runs frames with a guess of the remote input and replays them from a saved state if it was wrong.
@@ -147,11 +150,11 @@ shop, battle mode, the ending, and macOS.
 
 ## Roadmap
 
-- Something better than the plain dark ground beside some tracks in widescreen
 - Coverage of all tracks, the shop, battle mode and the ending
 - Remaining song numbers for replacement music
 
 ## License
 
 The code of this project is under the [GPL-3.0](LICENSE). `third_party/stb_vorbis.c` is public domain or MIT, see the
-file. Biker Mice from Mars is a trademark of its respective owners; this project is not affiliated with them.
+file. The licence does not cover `art/`, which shows a character and a sign from the game. Biker Mice from Mars is a
+trademark of its respective owners; this project is not affiliated with them.

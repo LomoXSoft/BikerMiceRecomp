@@ -11,6 +11,7 @@ int ppu_height(void) { return g.setini & 4 ? 239 : 224; }
 #define OPAQUE 0x80000000u
 #define PRIO 0x40000000u
 #define NOMATH 0x20000000u // sprite palettes 0-3 never take part in colour math
+#define WALL 0x10000000u   // a picture takes the place of this pixel
 enum { L_BG1, L_BG2, L_BG3, L_BG4, L_OBJ, L_BACK, L_MATH = 5 };
 
 static int E, W; // extra columns per side, total width
@@ -119,7 +120,9 @@ static u32 bg_pixel(int bg, int bpp, int x, int y, int mode) {
   u8 pix[8];
   decode_tile(pix, ((g.bgnba[bg] & 7) << 12) + (tile & 0x3ff) * bpp * 4 + (fy & 7), bpp, false);
   u8 c = pix[fx & 7];
-  return c ? OPAQUE | (t & 0x2000 ? PRIO : 0) | tile_color(bg, bpp, t >> 10 & 7, c, mode) : 0;
+  if (!c) return 0;
+  u16 color = tile_color(bg, bpp, t >> 10 & 7, c, mode);
+  return OPAQUE | (t & 0x2000 ? PRIO : 0) | (wide_picture() && wide_wall(bg, px, t, color) ? WALL : 0) | color;
 }
 
 static void draw_margins(int bg, int bpp, int y, int mode) {
@@ -128,6 +131,10 @@ static void draw_margins(int bg, int bpp, int y, int mode) {
     if (i >= W) break;
     int sx = i - E, sy = y;
     s_line[i] = wide_source(bg, &sx, &sy) ? bg_pixel(bg, bpp, sx, sy, mode) : 0;
+    if (wide_picture() && (s_line[i] & WALL || (bg == 1 && !s_line[i] && !(g.tm & 2)))) {
+      int color = wide_picture_color(i - E, y);
+      s_line[i] = color < 0 ? s_line[i] & ~WALL : (s_line[i] & PRIO) | OPAQUE | color;
+    }
   }
 }
 
@@ -137,6 +144,19 @@ static void move_panel(int line) { // the parts of the race panel, to the edges 
   memset(s_line + E, 0, sizeof old);
   for (int x = 0; x < 256; x++)
     if (old[x]) s_line[E + x + wide_panel_shift(x, line)] = old[x];
+}
+
+// Caves: a floor shows faintly through the pixels of a tile that have the colour of the depth.
+static void draw_depth(int x, int xmin, int xmax, int ox, int oy, u32 base, u32 depth) {
+  u16 t = wide_depth_tile(ox + x, oy);
+  u8 pix[8];
+  decode_tile(pix, base + (t & 0x3ff) * 16 + ((t & 0x8000 ? ~oy : oy) & 7), 4, t & 0x4000);
+  for (int c = 0; c < 8; c++, x++) {
+    if (x < xmin || x >= xmax || !(s_line[x + E] & OPAQUE) || (s_line[x + E] & 0x7fff) != depth || !pix[c]) continue;
+    u32 floor = cg((t >> 10 & 7) << 4 | pix[c]), mixed = 0;
+    for (int s = 0; s < 15; s += 5) mixed |= ((depth >> s & 31) * 3 + (floor >> s & 31)) / 4 << s;
+    s_line[x + E] = (s_line[x + E] & ~0x7fff) | mixed;
+  }
 }
 
 static void draw_bg(int bg, int bpp, int line, int mode) {
@@ -149,6 +169,7 @@ static void draw_bg(int bg, int bpp, int line, int mode) {
   int ox = 0, oy = 0;
   bool track = wide_track() && bg < 2 && wide_origin(bg, y0, &ox, &oy);
   int xmin = track ? -E : 0, xmax = track ? 256 + E : 256;
+  int depth = track ? wide_depth_color() : -1;
   memset(s_line, 0, W * sizeof *s_line);
   for (int x = xmin; x < xmax;) {
     int hh = h, vv = v;
@@ -166,7 +187,9 @@ static void draw_bg(int bg, int bpp, int line, int mode) {
     int px = x + hh, py = y0 + vv;
     // whole tiles outside the picture come from the level data, the rest from VRAM
     bool margin = track && (x - (px & 7) + 7 < 0 || x - (px & 7) > 255);
-    u16 t = margin ? wide_tile(bg, ox + x, oy) : map_entry(bg, px >> shift, py >> shift);
+    u16 t = 0;
+    if (!track || !wide_scenery(bg, ox + x, oy, &t))
+      t = margin ? wide_tile(bg, ox + x, oy) : map_entry(bg, px >> shift, py >> shift);
     int tile = t & 0x3ff, fy = py & (big ? 15 : 7), sub = px & (big ? 15 : 7);
     if (t & 0x8000) fy = (big ? 15 : 7) - fy;
     if (big) {
@@ -176,9 +199,10 @@ static void draw_bg(int bg, int bpp, int line, int mode) {
     u8 pix[8];
     decode_tile(pix, base + (tile & 0x3ff) * bpp * 4 + (fy & 7), bpp, t & 0x4000);
     u32 attr = OPAQUE | (t & 0x2000 ? PRIO : 0);
-    int pal = t >> 10 & 7;
+    int pal = t >> 10 & 7, start = x - (px & 7);
     for (int c = px & 7; c < 8 && x < xmax; c++, x++)
       if (pix[c]) s_line[x + E] = attr | tile_color(bg, bpp, pal, pix[c], mode);
+    if (depth >= 0) draw_depth(start, xmin, xmax, ox, oy, base, cg(depth));
   }
   if (wide_active() && !track) {
     draw_margins(bg, bpp, y0, mode);

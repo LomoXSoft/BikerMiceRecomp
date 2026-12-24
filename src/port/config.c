@@ -18,6 +18,7 @@ static const Field k_fields[] = {
   F(window_scale, T_INT, 1, 10, NULL),
   F(vsync, T_BOOL, 0, 1, NULL),
   F(no_sprite_limit, T_BOOL, 0, 1, "lift the 32 sprites per line limit (less flicker)"),
+  F(new_art, T_BOOL, 0, 1, "new artwork in widescreen where the game leaves the screen empty (the shop, one player)"),
   F(interpolate, T_BOOL, 0, 1, "smooth motion on displays faster than the game (75 Hz and up); adds one frame of delay"),
   F(display_rate, T_INT, 0, 1000, "refresh rate of the display in Hz for smooth motion; 0 = ask the system"),
   F(volume, T_INT, 0, 100, NULL),
@@ -37,7 +38,7 @@ void config_defaults(Config *c) {
   static const char *const pads[BTN_COUNT] = {"a", "x", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "b", "y", "leftshoulder", "rightshoulder"};
   memset(c, 0, sizeof *c);
   set_str(c->aspect, sizeof c->aspect, "16:9");
-  c->vsync = c->no_sprite_limit = c->interpolate = true;
+  c->vsync = c->no_sprite_limit = c->new_art = c->interpolate = true;
   c->window_scale = 3;
   c->volume = 80;
   c->music_volume = 100;

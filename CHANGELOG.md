@@ -2,6 +2,13 @@
 
 Newest first. The version is in `VERSION`.
 
+## 0.0.3 - scenery and a garage
+- Widescreen: no more plain dark ground beside the city, cave and pipe tracks. The city goes on with its own
+  pavement and buildings, more towers stand below the pipes, and the caves have a floor far below.
+- Widescreen: the riders drive off the player select screen instead of stopping at its edge.
+- New artwork: in widescreen the shop is a whole garage instead of a strip between dark bands (one player). F6 or
+  `new_art` in `bikermice.ini` turns it off.
+
 ## 0.0.2 - full widescreen
 - 16:9, 16:10 and 21:9 fill the screen in the menus too, and from the first moment of a race.
 - The race panel sits at the edges of the screen. A new rank is shown whole, and clouds drift over the full width.

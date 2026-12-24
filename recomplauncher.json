@@ -60,6 +60,15 @@
       "defaults": { "aspect": "16:9" }
     },
     {
+      "id": "new_art", "group": "Picture", "label": "New artwork",
+      "help": "A whole garage around the shop, in wide formats with one player. F6 switches while playing.",
+      "choices": [
+        { "label": "On", "set": { "new_art": "1" } },
+        { "label": "Off", "set": { "new_art": "0" } }
+      ],
+      "defaults": { "new_art": "1" }
+    },
+    {
       "id": "interpolate", "group": "Picture", "label": "Smooth motion",
       "help": "Draws extra pictures between frames on displays of 75 Hz and more. Adds one frame of delay.",
       "choices": [

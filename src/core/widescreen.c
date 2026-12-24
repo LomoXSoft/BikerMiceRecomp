@@ -22,6 +22,8 @@
 #include <string.h>
 #include "snes.h"
 #include "widescreen.h"
+#include "scenery.h"
+#include "art.h"
 
 enum { CAMERA = 0x1c18, CAMERA_STRIDE = 0x30, WORLD_W = 4096, WORLD_H = 2048 };
 
@@ -36,6 +38,9 @@ static int s_camera[2][2];
 static bool s_unfolding, s_whole_wall;
 
 static const u16 k_clip_tests[2][4] = {{0x9e87, 0x9eff, 0x9f5b, 0x9fd3}, {0x9fa9, 0xa021, 0xa07d, 0xa0f5}}; // bank $80
+// Player select: a rider who leaves gets this many frames to drive, up to $c000, which ends
+// just outside the original picture. The screen itself goes by a counter of its own.
+static const u16 k_leave[2][2] = {{0xd1f5, 0xd2f3}, {0xd31b, 0xd429}}; // bank $80
 
 void wide_configure(u8 *rom, int extra) {
   static const u16 k_left[4] = {0xfff0, 0xffe0, 0xfff0, 0xffe0};
@@ -47,21 +52,38 @@ void wide_configure(u8 *rom, int extra) {
     p[1] = (u8)right; p[2] = right >> 8;
     p[6] = (u8)left; p[7] = left >> 8;
   }
+  for (int i = 0; i < 2; i++) {
+    u8 *p = rom + (k_leave[g_pal][i] & 0x7fff); // LDA #start
+    if (p[0] != 0xa9) continue;
+    u16 start = 0xbfd7 - (g_opt.extra + 7) / 8; // they move about 8 columns a frame
+    p[1] = (u8)start; p[2] = start >> 8;
+  }
 }
 
 static int ram16(u32 a) { return g.wram[a] | g.wram[a + 1] << 8; }
 
 // ---- track ----------------------------------------------------------------------------
+static u16 tile_of_block(int block, int wx, int wy) {
+  return ram16(0x18000 + ((block + (wy >> 3 & 3) * 8 + (wx >> 3 & 3) * 2) & 0x7fff));
+}
+static int cell_at(int wx, int wy) { return (wy >> 5 & 63) * 128 + (wx >> 5 & 127); }
+
 u16 wide_tile(int bg, int wx, int wy) {
   // the runway behind the results of a round is a loop between these columns
   if (s_screen == S_ROUND_RESULT && wx < 768) { wx += 1024; wy -= 512; }
   if (s_screen == S_ROUND_RESULT && wx >= 2048) { wx -= 1024; wy += 512; }
-  wx &= WORLD_W - 1;
-  wy &= WORLD_H - 1;
-  int cell = (wy >> 5) * 128 + (wx >> 5);
-  int block = bg == 0 ? ram16(0x14000 + cell * 2) : g.wram[0x1cc00 + cell] << 5;
-  return ram16(0x18000 + ((block + (wy >> 3 & 3) * 8 + (wx >> 3 & 3) * 2) & 0x7fff));
+  int cell = cell_at(wx, wy);
+  return tile_of_block(bg == 0 ? ram16(0x14000 + cell * 2) : g.wram[0x1cc00 + cell] << 5, wx, wy);
 }
+
+bool wide_scenery(int bg, int wx, int wy, u16 *entry) {
+  int block;
+  if (s_screen == S_ROUND_RESULT || !scenery_block(bg, cell_at(wx, wy), &block)) return false;
+  *entry = tile_of_block(block, wx, wy) & ~0x2000; // behind everything that moves
+  return true;
+}
+int wide_depth_color(void) { return wide_track() ? g_depth_color : -1; }
+u16 wide_depth_tile(int wx, int wy) { return tile_of_block(scenery_depth_block(cell_at(wx, wy)), wx, wy); }
 
 static int nearest(int ref, int v, int period) { // value congruent to v that is closest to ref
   int d = (v - ref) & (period - 1);
@@ -208,6 +230,24 @@ static bool garage_source(int bg, int *x, int *y) {
   *x = (p < 8 ? BARE + PLATE - 1 - p : BARE + p) - h; // half a stain at the end of the plate
   return bg == 1;
 }
+// New artwork: with one player the shop is a strip with nothing above and below. A picture as
+// high as the screen takes the place of its wall, behind the mechanic and the two screens.
+bool wide_picture(void) { return g_opt.new_art && s_whole_wall; }
+bool wide_wall(int bg, int px, u16 entry, u16 color) {
+  enum { PLATES = 5, FRAMES = 2, EDGE = 0x71, BARE = 0x79, FLOOR_END = 0xd0 }; // palettes; tiles
+  int tile = entry & 0x3ff, pal = entry >> 10 & 7;
+  if (!(px & 256) || bg > 1) return false; // the status panel
+  if (pal == PLATES) return tile == EDGE || tile == BARE || tile > FLOOR_END; // not the floor on the first screen
+  if (tile >= 0xf1 && tile <= 0xf3) return false; // "1P $" has a few pixels of the same colour
+  return bg == 0 && pal == FRAMES && color == g.cgram[PLATES * 16 + 5]; // a rim around the screens
+}
+int wide_picture_color(int x, int line) {
+  int h = g.bghofs[0] & 511;
+  if (x - garage_shift(false) + h < 256 + g_opt.extra) return -1; // still the status panel
+  x += h - 256 - garage_shift(true) + (g_art_shop.w - 256) / 2;
+  if (x < 0 || x >= g_art_shop.w || line < 1 || line > g_art_shop.h) return -1;
+  return g_art_shop.colors[g_art_shop.pixels[(line - 1) * g_art_shop.w + x]];
+}
 // The picture of the wall is as high as the screen, but the game shows a strip of it.
 bool wide_whole_wall(void) { return s_whole_wall; }
 
@@ -306,6 +346,7 @@ static Screen find_screen(void) {
 void wide_begin_frame(void) {
   s_screen = g_opt.extra ? find_screen() : S_CLOSED;
   if (s_screen == S_DEMO) read_letters();
+  if (wide_track()) scenery_update();
   // one player: a single tilemap, and HDMA switches the layers off around the strip
   s_whole_wall = s_screen == S_GARAGE && (g.bgsc[1] & 3) == 3 && g.hdmaen & 0x80;
 }

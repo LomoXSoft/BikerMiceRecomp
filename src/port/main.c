@@ -309,6 +309,7 @@ int main(int argc, char **argv) {
   exec_init(image);
   apply_aspect();
   g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
+  g_opt.new_art = s_cfg.new_art;
 
   SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, s_cfg.smooth ? "linear" : "nearest");
   s_win = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 768, 672,
@@ -360,6 +361,7 @@ int main(int argc, char **argv) {
           SDL_SetWindowFullscreen(s_win, s_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
         }
         else if (k == SDLK_F4) { s_cfg.interpolate = !s_cfg.interpolate; notify("Motion interpolation %s", s_cfg.interpolate ? "on" : "off"); }
+        else if (k == SDLK_F6) { g_opt.new_art = s_cfg.new_art = !s_cfg.new_art; notify("New artwork %s", s_cfg.new_art ? "on" : "off"); }
         else if (!solo) {}
         else if (k == SDLK_F5) notify(save_state(slot) ? "Saved to slot %d" : "Could not save slot %d", s_slot);
         else if (k == SDLK_F7) notify(load_state(slot) ? "Loaded slot %d" : "Slot %d is empty or from another version", s_slot);
