@@ -31,6 +31,9 @@ SCRIPTS = {
 def main():
     exe, rom, name = sys.argv[1:4]
     frames, events = SCRIPTS[name]
+    data = open(rom, 'rb').read()
+    if data[len(data) % 1024 + 0x7fd9] >= 2:  # the European intro takes longer
+        events = [(f + 100, m) for f, m in events]
     script = ','.join(f'{f}:{m:#x}' for f, m in sorted(events, key=lambda e: e[0]))
     cmd = [exe, rom, '--frames', str(frames), '--hash', '60', '--stats'] + (['--input', script] if script else [])
     runs = [subprocess.Popen(cmd + extra, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for extra in ([], ['--interp'])]
@@ -43,6 +46,8 @@ def main():
             sys.exit(f'state diverged: recompiled [{a}] vs interpreter [{b}]')
     if len(out_r.splitlines()) != frames // 60 or out_r != out_i:
         sys.exit('incomplete run')
+    if name == 'race' and 'song 43' not in err_r:
+        sys.exit('the script did not reach a race')
     print(f'{name}: {frames} frames identical')
 
 

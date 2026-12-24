@@ -362,7 +362,7 @@ void snes_run_frame(void) {
 // ---- save states ----------------------------------------------------------------------------
 typedef struct { char magic[8]; u32 size, rom_tag; } StateHeader;
 static StateHeader header(void) {
-  StateHeader h = {{'B', 'M', 'F', 'M', 'S', 'T', '0', '1'}, sizeof g, 0};
+  StateHeader h = {{'B', 'M', 'F', 'M', 'S', 'T', '0', '2'}, sizeof g, 0};
   memcpy(&h.rom_tag, g_rom + 0x7fdc, 4); // cartridge checksum pair
   return h;
 }

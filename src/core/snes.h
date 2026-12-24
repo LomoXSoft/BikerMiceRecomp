@@ -96,6 +96,16 @@ typedef struct {
     u8 fir_pos;
   } dsp;
 
+  // Which background song each voice belongs to; see music_* in dsp.c.
+  struct {
+    u8 owner[8];     // song that started the note on this voice, 0 = none
+    u8 effects;      // voices currently borrowed by sound effects
+    u8 song;         // current song, 0 = none
+    bool playing;
+    u16 fade;        // samples left of a fade-out, 0 = not fading
+    u32 pos;         // samples since the song started
+  } music;
+
   u8 wram[0x20000];
 } Snes;
 
@@ -107,7 +117,10 @@ extern bool g_pal;
 // ---- machine ------------------------------------------------------------
 typedef struct {
   int extra;            // additional columns rendered on each side (0 = original picture)
+  bool skip_render;     // leave g_fb alone, for frames nobody sees; machine state is unaffected
+  bool interpolate;     // keep what ppu_interpolate() needs
   bool no_sprite_limit; // lift the 32 sprites / 34 tiles per line limits
+  bool mute_song[256];  // songs left out of the sound output because the host plays a replacement
 } SnesOptions;
 extern SnesOptions g_opt;
 
@@ -129,6 +142,9 @@ void ppu_line(int line);
 u8 ppu_read(u8 reg);
 void ppu_write(u8 reg, u8 v);
 void ppu_vblank_start(void);
+// Redraws g_fb at a moment between the previous frame (0) and the current one (1).
+// Only presentation: machine state is unchanged afterwards.
+void ppu_interpolate(double t);
 
 // ---- APU ----------------------------------------------------------------
 void apu_reset(void);
@@ -139,6 +155,9 @@ void dsp_reset(void);
 u8 dsp_read(u8 r);
 void dsp_write(u8 r, u8 v);
 void dsp_sample(void);
+void music_source_write(int voice, u16 pc, u8 track); // the driver selected a sample for a voice
+void music_command(u8 cmd);                            // command sent to the sound driver
+#define MUSIC_FADE_SAMPLES 48000
 int audio_read(s16 *dst, int max_frames); // 32040 Hz stereo
 int audio_available(void);
 #define AUDIO_RATE 32040

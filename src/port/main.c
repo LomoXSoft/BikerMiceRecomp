@@ -1,11 +1,15 @@
 // SDL2 frontend: window, sound, input, save states, rewind.
+#define SDL_MAIN_HANDLED // plain main() everywhere, no SDL2main
 #include <SDL.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "../core/widescreen.h"
 #include "config.h"
+#include "music.h"
+#include "net.h"
 #include "rom.h"
 
 enum { OUT_RATE = 48000, REWIND_STEP = 6, MAX_FRAME_AUDIO = 2048 };
@@ -89,6 +93,7 @@ static void push_audio(bool mute) {
   pos -= n - 3;
   if (pos < 0) pos = 0;
   memmove(in[0], in[n - 3], 3 * sizeof *in);
+  if (!mute) music_mix(out[0], m, OUT_RATE, s_cfg.volume * s_cfg.music_volume / 100);
   if (!mute && queued < target * 4) SDL_QueueAudio(s_audio, out, m * sizeof *out);
 }
 
@@ -200,6 +205,27 @@ static bool rewind_step(void) {
 }
 
 // ---- main ------------------------------------------------------------------------------------
+static bool s_net;
+
+static void net_ended(NetState s) {
+  notify(s == NET_LOST ? "Connection lost" : s == NET_DESYNC ? "The two games no longer match, session ended"
+       : s == NET_REFUSED ? "The host is playing the other region's version" : "Session ended");
+  net_close();
+  s_net = false;
+}
+
+// Returns false when no frame could be run because the other player is behind.
+static bool net_run_frame(void) {
+  static NetState before;
+  NetState s = net_poll();
+  if (s != before && s == NET_RUNNING) notify("Connected - you are player %d", net_player() + 1);
+  before = s;
+  if (s != NET_CONNECTING && s != NET_RUNNING) { before = NET_OFF; net_ended(s); return false; }
+  if (s != NET_RUNNING || !net_advance(read_player(0))) return false;
+  push_audio(false);
+  return true;
+}
+
 static void run_frame(bool mute) {
   snes_set_input(0, read_player(0));
   snes_set_input(1, read_player(1));
@@ -231,11 +257,16 @@ static const RomInfo *find_rom(const char *arg, u32 *size, char *err, size_t n) 
 
 int main(int argc, char **argv) {
   const char *rom_arg = NULL;
+  const char *join = NULL;
+  bool host = false;
   int test_frames = 0; // run this many frames and exit; used to smoke test the frontend
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--test-frames") && i + 1 < argc) test_frames = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--host")) host = true;
+    else if (!strcmp(argv[i], "--join") && i + 1 < argc) join = argv[++i];
     else rom_arg = argv[i];
   }
+  SDL_SetMainReady();
   if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_GAMECONTROLLER)) {
     // no sound card is not a reason to refuse to start
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER)) return fail(SDL_GetError());
@@ -276,8 +307,20 @@ int main(int argc, char **argv) {
   if (s_audio) SDL_PauseAudioDevice(s_audio, 0);
   bind_inputs();
   rewind_init();
-  if (s_cfg.auto_resume && !test_frames) load_state("auto");
+  char dir[1100];
+  snprintf(dir, sizeof dir, "%smusic/", s_dir);
+  if (!music_init(dir)) music_init("music/");
+  if (host || join) {
+    NetConfig nc = {.join = join, .port = s_cfg.net_port, .delay = s_cfg.net_delay, .extra = g_opt.extra,
+                    .no_sprite_limit = g_opt.no_sprite_limit, .rom = s_rom};
+    if (!net_open(&nc, err, sizeof err)) return fail(err);
+    s_net = true;
+    if (host) notify("Waiting for player 2 on UDP port %d", nc.port); else notify("Connecting to %s", join);
+    s_title_until = 0;
+  } else if (s_cfg.auto_resume && !test_frames) load_state("auto");
+  const bool was_online = s_net;
 
+  // frames per second of the console
   const double fps = s_info->pal ? 21281370.0 / (1364 * 312) : 21477272.0 / (1364 * 262 - 2);
   const double freq = (double)SDL_GetPerformanceFrequency();
   double due = SDL_GetPerformanceCounter() / freq;
@@ -292,11 +335,14 @@ int main(int argc, char **argv) {
         SDL_Keycode k = e.key.keysym.sym;
         Uint16 mod = e.key.keysym.mod;
         char slot[4] = {(char)('0' + s_slot), 0};
+        bool solo = !s_net; // these would tear an online session apart
         if (k == SDLK_ESCAPE) quit = true;
         else if (k == SDLK_F11 || (k == SDLK_RETURN && (mod & KMOD_ALT))) {
           s_cfg.fullscreen = !s_cfg.fullscreen;
           SDL_SetWindowFullscreen(s_win, s_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
         }
+        else if (k == SDLK_F4) { s_cfg.interpolate = !s_cfg.interpolate; notify("Motion interpolation %s", s_cfg.interpolate ? "on" : "off"); }
+        else if (!solo) {}
         else if (k == SDLK_F5) notify(save_state(slot) ? "Saved to slot %d" : "Could not save slot %d", s_slot);
         else if (k == SDLK_F7) notify(load_state(slot) ? "Loaded slot %d" : "Slot %d is empty or from another version", s_slot);
         else if (k >= SDLK_0 && k <= SDLK_9) { s_slot = k - SDLK_0; notify("State slot %d", s_slot); }
@@ -316,27 +362,53 @@ int main(int argc, char **argv) {
     const Uint8 *keys = SDL_GetKeyboardState(NULL);
     if (s_title_until && SDL_TICKS_PASSED(SDL_GetTicks(), s_title_until)) { s_title_until = 0; SDL_SetWindowTitle(s_win, s_info->name); }
 
+    double now = SDL_GetPerformanceCounter() / freq, period = 1 / fps;
+    static double last_pass;
+    bool spinning = now - last_pass < 0.002; // drivers may ignore vsync
+    last_pass = now;
+    SDL_DisplayMode mode;
+    int display = SDL_GetWindowDisplayIndex(s_win);
+    int refresh = display >= 0 && !SDL_GetCurrentDisplayMode(display, &mode) ? mode.refresh_rate : 0;
+    if (s_cfg.display_rate) refresh = s_cfg.display_rate;
+    int speed = !s_net && keys[SDL_SCANCODE_TAB] ? s_cfg.fast_forward : 1;
+    g_opt.interpolate = s_cfg.interpolate && refresh > fps * 1.1;
+
     if (paused && !step) {
       SDL_Delay(8);
       due = SDL_GetPerformanceCounter() / freq;
-    } else if (keys[SDL_SCANCODE_BACKSPACE] && s_ring_len) {
+    } else if (!s_net && keys[SDL_SCANCODE_BACKSPACE] && s_ring_len) {
       if (rewind_step()) run_frame(true);
       SDL_Delay(1000 * REWIND_STEP / 60 / 3); // three times normal speed
       due = SDL_GetPerformanceCounter() / freq;
     } else {
-      int n = keys[SDL_SCANCODE_TAB] ? s_cfg.fast_forward : 1;
-      // Frame times come from the performance counter; with vsync the present call
-      // blocks as well, and whichever is slower paces the loop.
-      double now = SDL_GetPerformanceCounter() / freq;
-      if (due > now) SDL_Delay((Uint32)((due - now) * 1000));
-      due = SDL_max(due + 1 / fps, now - 2 / fps);
-      for (int i = 0; i < n; i++) { run_frame(i > 0); rewind_record(); }
+      // "due" is when the next frame has to run. Without interpolation we wait for it;
+      // with it we keep redrawing in between at the pace of the display.
+      if (!g_opt.interpolate && due > now) {
+        SDL_Delay((Uint32)((due - now) * 1000));
+        now = SDL_GetPerformanceCounter() / freq;
+        if (now < due) now = due;
+      }
+      if (due < now - 0.1) due = now; // after a hiccup, do not try to catch up
+      for (int k = 0; k < 4 && due <= now; k++) {
+        if (s_net) {
+          if (!net_run_frame()) { due = now + 0.001; break; }
+          // the side that is ahead slows down by up to 3 percent
+          due += period * (1 + 0.01 * SDL_clamp(net_lead(), 0, 3));
+        } else {
+          for (int i = 0; i < speed; i++) { run_frame(i > 0); rewind_record(); }
+          due += period;
+        }
+      }
+      if (s_net) net_poll();
+      if (g_opt.interpolate && speed == 1 && !step) ppu_interpolate(1 - (due - SDL_GetPerformanceCounter() / freq) / period);
+      if (g_opt.interpolate && spinning) SDL_Delay(1);
       step = false;
     }
     present();
     if (test_frames && ++shown >= test_frames) quit = true;
   }
-  if (s_cfg.auto_resume && !test_frames) save_state("auto");
+  if (s_cfg.auto_resume && !test_frames && !was_online) save_state("auto");
+  net_close();
   config_save(&s_cfg, ini);
   SDL_Quit();
   return 0;

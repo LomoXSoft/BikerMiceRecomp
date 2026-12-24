@@ -215,6 +215,7 @@ static void draw_sprites(int line) {
       int sx = hit[k].x + c * 8;
       if (sx <= -8 - E || sx >= 256 + E) continue;
       if (nt == max_tiles) { g.obj_time_over = true; goto fetched; }
+      if (g_opt.skip_render) { nt++; continue; }
       int col = attr & 0x40 ? cols - 1 - c : c;
       int t = ((o[2] + (row >> 3 << 4)) & 0xf0) | ((o[2] + col) & 0xf);
       u32 a = ((g.obsel & 7) << 13) + (t << 4) + (row & 7);
@@ -224,6 +225,7 @@ static void draw_sprites(int line) {
     }
   }
 fetched:
+  if (g_opt.skip_render) return;
   memset(s_line, 0, W * sizeof *s_line);
   for (int k = 0; k < nt; k++) // later tiles belong to sprites further in front
     for (int c = 0; c < 8; c++) {
@@ -261,12 +263,27 @@ static inline u16 blend(u16 a, u16 b, bool sub, bool half) {
   return r;
 }
 
+static void record_line(int line);
+static void render_line(int line);
+
 void ppu_line(int line) {
+  if (line == 1) wide_begin_frame();
+  if (g_opt.interpolate) record_line(line);
+  render_line(line);
+}
+
+static void draw_sprites(int line);
+
+static void render_line(int line) {
   E = g_opt.extra;
   W = SCREEN_W + 2 * E;
   u32 *out = g_fb[line - 1];
-  if (line == 1) wide_begin_frame();
-  if (g.inidisp & 0x80) { memset(out, 0, W * sizeof *out); return; }
+  if (g.inidisp & 0x80) { if (!g_opt.skip_render) memset(out, 0, W * sizeof *out); return; }
+
+  if (g_opt.skip_render) { // only what the game can observe: the sprite overflow flags
+    if ((g.tm | g.ts) & 0x10) draw_sprites(line);
+    return;
+  }
 
   int mode = g.bgmode & 7;
   bool hires = mode == 5 || mode == 6 || (g.setini & 8);
@@ -314,6 +331,128 @@ void ppu_line(int line) {
     if (!wide_active() && (i < E || i >= E + 256)) c = 0;
     out[i] = (u32)l[c & 31] << 16 | (u32)l[c >> 5 & 31] << 8 | l[c >> 10 & 31];
   }
+}
+
+// ---- motion interpolation -------------------------------------------------------------------------
+// The registers inidisp .. fixed_color are contiguous in Snes and describe a line completely.
+#define REGS_OFS offsetof(Snes, inidisp)
+#define REGS_SIZE (offsetof(Snes, hlatch) - REGS_OFS)
+enum { MAX_LISTS = 4, UPLOAD_LINES = 8 };
+typedef struct {
+  u8 regs[MAX_H + 1][REGS_SIZE];
+  u16 cgram[MAX_H + 1][256]; // menus change colors from line to line
+  // The two-player split screen loads a second sprite list for the lower view.
+  struct { int line; u8 oam[544]; } lists[MAX_LISTS];
+  int num_lists;
+} Recording;
+static Recording s_rec[2];
+static int s_cur;
+enum { MAX_MOTION = 32 }; // larger steps are cuts, not motion
+
+static void record_line(int line) {
+  if (line == 1) s_rec[s_cur ^= 1].num_lists = 0;
+  Recording *rec = &s_rec[s_cur];
+  int n = rec->num_lists;
+  if (!n || memcmp(rec->lists[n - 1].oam, g.oam, sizeof g.oam)) {
+    // an upload takes a few lines; its intermediate states are not lists of their own
+    if (n < 2 || line - rec->lists[n - 1].line >= UPLOAD_LINES) {
+      if (n < MAX_LISTS) rec->num_lists = ++n;
+      rec->lists[n - 1].line = line;
+    }
+    memcpy(rec->lists[n - 1].oam, g.oam, sizeof g.oam);
+  }
+  memcpy(rec->regs[line], (u8 *)&g + REGS_OFS, REGS_SIZE);
+  memcpy(rec->cgram[line], g.cgram, sizeof g.cgram);
+}
+
+static int wrap(int d, int period) { d &= period - 1; return d >= period / 2 ? d - period : d; }
+static int round_div(double v) { return (int)(v < 0 ? v - 0.5 : v + 0.5); }
+
+typedef struct { int x, y, size; u16 key; bool visible; } Obj;
+static Obj get_obj(const u8 *oam, int i) {
+  u8 hi = oam[512 + (i >> 2)] >> (i & 3) * 2;
+  Obj o = {oam[i * 4] | (hi & 1) << 8, oam[i * 4 + 1], hi >> 1 & 1, (u16)(oam[i * 4 + 2] | (oam[i * 4 + 3] & 0xcf) << 8), false};
+  o.visible = o.y < 224 || o.y >= 240;
+  return o;
+}
+
+// The game re-sorts its sprites every frame. A sprite is followed by its picture
+// first; pieces whose picture changed move along with their neighbour in the list.
+static void interpolate_sprites(const u8 *prev, const u8 *cur, double back) {
+  bool used[128] = {0}, known[128] = {0};
+  int dx[128] = {0}, dy[128] = {0};
+  Obj a[128], b[128];
+  for (int i = 0; i < 128; i++) { a[i] = get_obj(prev, i); b[i] = get_obj(cur, i); }
+  for (int i = 0; i < 128; i++) {
+    if (!b[i].visible) continue;
+    int best = -1, best_d = 2 * MAX_MOTION;
+    for (int k = 0; k < 128; k++) {
+      if (used[k] || !a[k].visible || a[k].key != b[i].key || a[k].size != b[i].size) continue;
+      int ex = wrap(b[i].x - a[k].x, 512), ey = wrap(b[i].y - a[k].y, 256);
+      if (ex < 0) ex = -ex;
+      if (ey < 0) ey = -ey;
+      if (ex <= MAX_MOTION && ey <= MAX_MOTION && ex + ey < best_d) { best = k; best_d = ex + ey; }
+    }
+    if (best < 0) continue;
+    used[best] = known[i] = true;
+    dx[i] = wrap(b[i].x - a[best].x, 512);
+    dy[i] = wrap(b[i].y - a[best].y, 256);
+  }
+  #define SAME_OBJECT(i, k) ((b[i].key & 0xce00) == (b[k].key & 0xce00) && b[k].visible)
+  for (int i = 1; i < 128; i++)
+    if (!known[i] && known[i - 1] && SAME_OBJECT(i, i - 1)) { known[i] = true; dx[i] = dx[i - 1]; dy[i] = dy[i - 1]; }
+  for (int i = 126; i >= 0; i--)
+    if (!known[i] && known[i + 1] && SAME_OBJECT(i, i + 1)) { known[i] = true; dx[i] = dx[i + 1]; dy[i] = dy[i + 1]; }
+  memcpy(g.oam, cur, sizeof g.oam);
+  for (int i = 0; i < 128; i++) {
+    if (!known[i]) continue;
+    int x = (b[i].x - round_div(dx[i] * back)) & 0x1ff;
+    g.oam[i * 4] = (u8)x;
+    g.oam[i * 4 + 1] = (u8)(b[i].y - round_div(dy[i] * back));
+    u8 *hi = &g.oam[512 + (i >> 2)];
+    int bit = (i & 3) * 2;
+    *hi = (*hi & ~(1 << bit)) | (x >> 8) << bit;
+  }
+}
+
+void ppu_interpolate(double t) {
+  static u8 regs[REGS_SIZE], oam[544];
+  static u16 cgram[256];
+  bool range = g.obj_range_over, time = g.obj_time_over;
+  double back = 1 - (t < 0 ? 0 : t > 1 ? 1 : t);
+  memcpy(regs, (u8 *)&g + REGS_OFS, REGS_SIZE);
+  memcpy(oam, g.oam, sizeof oam);
+  memcpy(cgram, g.cgram, sizeof cgram);
+  const Recording *was = &s_rec[s_cur ^ 1], *is = &s_rec[s_cur];
+  int h = ppu_height(), list = 0;
+  for (int line = 1; line <= h; line++) {
+    if (list < is->num_lists && is->lists[list].line <= line) {
+      const u8 *now = is->lists[list].oam;
+      interpolate_sprites(was->num_lists == is->num_lists ? was->lists[list].oam : now, now, back);
+      list++;
+    }
+    const u8 *prev = s_rec[s_cur ^ 1].regs[line], *cur = s_rec[s_cur].regs[line];
+    memcpy((u8 *)&g + REGS_OFS, cur, REGS_SIZE);
+    memcpy(g.cgram, is->cgram[line], sizeof g.cgram);
+    #define PREV(field) (prev + offsetof(Snes, field) - REGS_OFS)
+    if (*PREV(bgmode) == g.bgmode && !memcmp(PREV(bgsc), g.bgsc, sizeof g.bgsc)) {
+      u16 ph[4], pv[4];
+      memcpy(ph, PREV(bghofs), sizeof ph);
+      memcpy(pv, PREV(bgvofs), sizeof pv);
+      for (int bg = 0; bg < 4; bg++) {
+        int dx = wrap(g.bghofs[bg] - ph[bg], 1024), dy = wrap(g.bgvofs[bg] - pv[bg], 1024);
+        if (dx > MAX_MOTION || dx < -MAX_MOTION || dy > MAX_MOTION || dy < -MAX_MOTION) continue;
+        g.bghofs[bg] = (g.bghofs[bg] - round_div(dx * back)) & 0x3ff;
+        g.bgvofs[bg] = (g.bgvofs[bg] - round_div(dy * back)) & 0x3ff;
+      }
+    }
+    render_line(line);
+  }
+  memcpy((u8 *)&g + REGS_OFS, regs, REGS_SIZE);
+  memcpy(g.oam, oam, sizeof oam);
+  memcpy(g.cgram, cgram, sizeof cgram);
+  g.obj_range_over = range;
+  g.obj_time_over = time;
 }
 
 // ---- registers -----------------------------------------------------------------------------------

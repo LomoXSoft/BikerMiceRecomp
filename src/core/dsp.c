@@ -164,35 +164,88 @@ static int voice(int i, int prev_out) {
   return out;
 }
 
+// ---- song tracking ----------------------------------------------------------------
+// The game's sound driver plays background songs on tracks 0-7 and sound effects on
+// the tracks above, which borrow voices from the songs. Both cartridges contain the
+// same driver, so the three places where it selects a sample tell them apart.
+enum { PC_NOTE = 0x13e1, PC_EFFECT = 0x13ae, PC_RESTORE = 0x0d67, SONG_ID = 0x1b04 };
+
+void music_source_write(int v, u16 pc, u8 track) {
+  bool effect = pc == PC_EFFECT || track >= 0x10;
+  if (pc != PC_NOTE && pc != PC_EFFECT && pc != PC_RESTORE) return;
+  g.music.effects = (g.music.effects & ~(1 << v)) | effect << v;
+  if (effect || pc != PC_NOTE) return;
+  u8 song = g.wram[SONG_ID];
+  g.music.owner[v] = song;
+  if (song != g.music.song || !g.music.playing) {
+    g.music.song = song;
+    g.music.playing = true;
+    g.music.pos = g.music.fade = 0;
+  }
+}
+void music_command(u8 cmd) {
+  if (cmd == 0xef) g.music.playing = false;
+  else if ((cmd == 0xec || cmd == 0xed) && g.music.playing && !g.music.fade) g.music.fade = MUSIC_FADE_SAMPLES;
+}
+static void music_tick(void) {
+  if (!g.music.playing) return;
+  g.music.pos++;
+  if (g.music.fade && !--g.music.fade) g.music.playing = false;
+}
+static bool voice_muted(int v) { return !(g.music.effects >> v & 1) && g_opt.mute_song[g.music.owner[v]]; }
+
+// ---- mixer ---------------------------------------------------------------------------
+typedef struct { int dry[2], echo[2]; } Mix;
+
+static void mix_voice(Mix *m, int i, int out) {
+  for (int c = 0; c < 2; c++) {
+    int a = (out * (s8)D.regs[i << 4 | c]) >> 7;
+    m->dry[c] = clamp16(m->dry[c] + a);
+    if (D.regs[EON] >> i & 1) m->echo[c] = clamp16(m->echo[c] + a);
+  }
+}
+
+// Runs one channel through the echo unit and returns what goes to the output.
+static s16 finish_channel(const Mix *m, int c, s16 fir[8], int echo_in, int *echo_out) {
+  fir[D.fir_pos] = (s16)(echo_in >> 1);
+  int f = 0;
+  for (int t = 0; t < 7; t++) f += (fir[(D.fir_pos + 1 + t) & 7] * (s8)D.regs[t << 4 | 15]) >> 6;
+  f = clamp16((s16)f + ((fir[D.fir_pos] * (s8)D.regs[0x7f]) >> 6)) & ~1;
+  *echo_out = clamp16(m->echo[c] + (s16)((f * (s8)D.regs[EFB]) >> 7)) & ~1;
+  int v = (s16)((m->dry[c] * (s8)D.regs[c ? MVOLR : MVOLL]) >> 7) + (s16)((f * (s8)D.regs[c ? EVOLR : EVOLL]) >> 7);
+  return D.regs[FLG] & 0x40 ? 0 : clamp16(v);
+}
+
+// A second mix without the replaced song. It has an echo buffer of its own, so
+// that the machine state does not depend on what the player listens to.
+static s16 s_alt_echo[0x8000 / 4][2], s_alt_fir[2][8];
+
 void dsp_sample(void) {
   D.every_other ^= 1;
   if (D.every_other) D.koff = D.regs[KOFF];
   D.counter = D.counter ? D.counter - 1 : 30720 - 1;
   if (rate_tick(D.regs[FLG] & 0x1f)) D.noise = (((D.noise << 13) ^ (D.noise << 14)) & 0x4000) ^ (D.noise >> 1);
+  music_tick();
 
-  int mix[2] = {0, 0}, echo[2] = {0, 0}, prev = 0;
-  for (int i = 0; i < 8; i++) {
+  Mix full = {0}, alt = {0};
+  for (int i = 0, prev = 0; i < 8; i++) {
     prev = voice(i, prev);
-    for (int c = 0; c < 2; c++) {
-      int a = (prev * (s8)D.regs[i << 4 | c]) >> 7;
-      mix[c] = clamp16(mix[c] + a);
-      if (D.regs[EON] >> i & 1) echo[c] = clamp16(echo[c] + a);
-    }
+    mix_voice(&full, i, prev);
+    if (!voice_muted(i)) mix_voice(&alt, i, prev);
   }
 
   u16 ep = (D.regs[ESA] << 8) + D.echo_pos;
   D.fir_pos = (D.fir_pos + 1) & 7;
+  bool use_alt = g_opt.mute_song[g.music.song];
   s16 out[2];
   for (int c = 0; c < 2; c++) {
     u16 a = ep + c * 2;
-    D.fir[c][D.fir_pos] = (s16)(ram(a) | ram(a + 1) << 8) >> 1;
-    int f = 0;
-    for (int t = 0; t < 7; t++) f += (D.fir[c][(D.fir_pos + 1 + t) & 7] * (s8)D.regs[t << 4 | 15]) >> 6;
-    f = clamp16((s16)f + ((D.fir[c][D.fir_pos] * (s8)D.regs[0x7f]) >> 6)) & ~1;
-    int m = (s16)((mix[c] * (s8)D.regs[c ? MVOLR : MVOLL]) >> 7) + (s16)((f * (s8)D.regs[c ? EVOLR : EVOLL]) >> 7);
-    out[c] = D.regs[FLG] & 0x40 ? 0 : clamp16(m);
-    int w = clamp16(echo[c] + (s16)((f * (s8)D.regs[EFB]) >> 7)) & ~1;
-    if (!(D.regs[FLG] & 0x20)) { g.apu.ram[a] = (u8)w; g.apu.ram[(u16)(a + 1)] = w >> 8; }
+    int w, w_alt;
+    s16 *alt_cell = &s_alt_echo[D.echo_pos / 4][c];
+    s16 o = finish_channel(&full, c, D.fir[c], (s16)(ram(a) | ram(a + 1) << 8), &w);
+    s16 o_alt = finish_channel(&alt, c, s_alt_fir[c], *alt_cell, &w_alt);
+    out[c] = use_alt ? o_alt : o;
+    if (!(D.regs[FLG] & 0x20)) { g.apu.ram[a] = (u8)w; g.apu.ram[(u16)(a + 1)] = w >> 8; *alt_cell = w_alt; }
   }
   if (!D.echo_pos) D.echo_len = (D.regs[EDL] & 15) * 0x800;
   D.echo_pos += 4;

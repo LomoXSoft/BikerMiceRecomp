@@ -51,7 +51,11 @@ static void wr(u16 a, u8 v) {
       A.rom_enabled = v >> 7;
       break;
     case 2: A.dsp_addr = v; break;
-    case 3: if (!(A.dsp_addr & 0x80)) dsp_write(A.dsp_addr, v); break;
+    case 3:
+      if (A.dsp_addr & 0x80) break;
+      if ((A.dsp_addr & 15) == 4) music_source_write(A.dsp_addr >> 4, A.pc, A.x);
+      dsp_write(A.dsp_addr, v);
+      break;
     case 4: case 5: case 6: case 7: A.out[a & 3] = v; break;
     case 10: case 11: case 12: A.timer[(a & 15) - 10].target = v; break;
   }
@@ -281,7 +285,11 @@ void apu_sync(void) {
 }
 
 u8 apu_read(u8 p) { apu_sync(); return A.out[p]; }
-void apu_write(u8 p, u8 v) { apu_sync(); A.in[p] = v; }
+void apu_write(u8 p, u8 v) {
+  apu_sync();
+  if (p == 0 && v != A.in[0]) music_command(v);
+  A.in[p] = v;
+}
 
 void apu_reset(void) {
   memset(&A, 0, sizeof A);

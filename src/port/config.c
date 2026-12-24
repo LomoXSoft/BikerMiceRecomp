@@ -18,10 +18,15 @@ static const Field k_fields[] = {
   F(window_scale, T_INT, 1, 10, NULL),
   F(vsync, T_BOOL, 0, 1, NULL),
   F(no_sprite_limit, T_BOOL, 0, 1, "lift the 32 sprites per line limit (less flicker)"),
+  F(interpolate, T_BOOL, 0, 1, "smooth motion on displays faster than the game (75 Hz and up); adds one frame of delay"),
+  F(display_rate, T_INT, 0, 1000, "refresh rate of the display in Hz for smooth motion; 0 = ask the system"),
   F(volume, T_INT, 0, 100, NULL),
+  F(music_volume, T_INT, 0, 200, "replacement music, relative to the game's sound"),
   F(auto_resume, T_BOOL, 0, 1, "save on exit and continue there on the next start"),
   F(rewind_seconds, T_INT, 0, 120, "0 = off; about 2.7 MB per second"),
   F(fast_forward, T_INT, 2, 16, "speed while fast forward is held"),
+  F(net_port, T_INT, 1, 65535, "UDP port for hosting online games"),
+  F(net_delay, T_INT, 0, 10, "input delay in frames when hosting; raise it if online play jumps around"),
 };
 enum { NFIELDS = sizeof k_fields / sizeof *k_fields };
 
@@ -32,9 +37,12 @@ void config_defaults(Config *c) {
   static const char *const pads[BTN_COUNT] = {"a", "x", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "b", "y", "leftshoulder", "rightshoulder"};
   memset(c, 0, sizeof *c);
   set_str(c->aspect, sizeof c->aspect, "16:9");
-  c->vsync = c->no_sprite_limit = true;
+  c->vsync = c->no_sprite_limit = c->interpolate = true;
   c->window_scale = 3;
   c->volume = 80;
+  c->music_volume = 100;
+  c->net_port = 7245;
+  c->net_delay = 2;
   c->rewind_seconds = 20;
   c->fast_forward = 4;
   for (int b = 0; b < BTN_COUNT; b++) {

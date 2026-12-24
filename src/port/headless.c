@@ -29,6 +29,7 @@ int main(int argc, char **argv) {
   const char *rom_path = NULL, *cov = NULL, *shots = NULL, *script[2] = {"", ""}, *pcm = NULL, *wram = NULL;
   int frames = 600, every = 0, hash_every = 0;
   int extra = 0;
+  double tween = -1;
   bool interp = false, stats = false;
   for (int i = 1; i < argc; i++) {
     #define OPT(n) !strcmp(argv[i], n) && i + 1 < argc
@@ -43,6 +44,8 @@ int main(int argc, char **argv) {
     else if (OPT("--wram")) wram = argv[++i];
     else if (OPT("--extra")) extra = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--no-sprite-limit")) g_opt.no_sprite_limit = true;
+    else if (OPT("--mute-song")) g_opt.mute_song[strtol(argv[++i], NULL, 16) & 255] = true;
+    else if (OPT("--tween")) { tween = atof(argv[++i]); g_opt.interpolate = true; }
     else if (!strcmp(argv[i], "--interp")) interp = true;
     else if (!strcmp(argv[i], "--stats")) stats = true;
     else rom_path = argv[i];
@@ -72,6 +75,7 @@ int main(int argc, char **argv) {
       h = hash(g.cgram, sizeof g.cgram, h); h = hash(g.oam, sizeof g.oam, h); h = hash(g.apu.ram, sizeof g.apu.ram, h);
       printf("%d %08x\n", n + 1, hash(g_fb, sizeof g_fb, h));
     }
+    if (tween >= 0) ppu_interpolate(tween); // after hashing: must not influence the machine
     if (shots && every && n % every == every - 1) {
       int w = SCREEN_W + 2 * g_opt.extra, h = ppu_height();
       snprintf(path, sizeof path, "%s_%05d.ppm", shots, n + 1);
@@ -92,7 +96,7 @@ int main(int argc, char **argv) {
     for (u32 i = 0; i < 1 << 24; i++) if ((g_coverage[i] |= seen[i])) fprintf(o, "%06x %x\n", i, g_coverage[i]);
     fclose(o);
   }
-  if (stats) fprintf(stderr, "interpreted instructions: %llu, recompiled calls: %llu, frames: %d\n",
-                     (unsigned long long)g_interp_steps, (unsigned long long)g_recomp_calls, frames);
+  if (stats) fprintf(stderr, "interpreted instructions: %llu, recompiled calls: %llu, frames: %d, song %02x\n",
+                     (unsigned long long)g_interp_steps, (unsigned long long)g_recomp_calls, frames, g.music.song);
   return 0;
 }

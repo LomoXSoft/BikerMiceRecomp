@@ -48,32 +48,35 @@ static int nearest(int ref, int v, int period) { // value congruent to v that is
   return ref + (d >= period / 2 ? d - period : d);
 }
 
+// In split screen each player has a 512x256 tilemap (the second one at VRAM $0800)
+// and the lower view starts at line 112. A single view uses one 512x512 tilemap.
+static bool split_view(int bg) { return (g.bgsc[bg] & 3) == 1; }
+
 void wide_origin(int bg, int *wx, int *wy) {
-  int best = 1 << 30;
-  for (int p = 0; p < 2; p++) {
-    int cx = ram16(CAMERA + p * CAMERA_STRIDE), cy = ram16(CAMERA + 2 + p * CAMERA_STRIDE);
-    int x = nearest(cx, g.bghofs[bg], 512), y = nearest(cy, g.bgvofs[bg], 512);
-    int d = (x > cx ? x - cx : cx - x) + (y > cy ? y - cy : cy - y);
-    if (d < best) { best = d; *wx = x; *wy = y; }
-  }
+  bool split = split_view(bg);
+  int p = split && (g.bgsc[bg] & 8) ? 1 : 0;
+  int cx = ram16(CAMERA + p * CAMERA_STRIDE), cy = ram16(CAMERA + 2 + p * CAMERA_STRIDE) - (p ? 112 : 0);
+  *wx = nearest(cx, g.bghofs[bg], 512);
+  *wy = nearest(cy, g.bgvofs[bg], split ? 256 : 512);
 }
 
 static bool lookup_matches_screen(void) {
-  if ((g.bgmode & 7) != 1 || (g.bgsc[0] & 3) != 3 || (g.bgsc[1] & 3) != 3) return false;
-  int good = 0, used = 0;
+  int size = g.bgsc[0] & 3;
+  if ((g.bgmode & 7) != 1 || (size != 3 && size != 1) || (g.bgsc[1] & 3) != size) return false;
+  int good = 0, used = 0, bottom = size == 1 ? 104 : 208;
   for (int bg = 0; bg < 2; bg++) {
     int ox, oy;
     wide_origin(bg, &ox, &oy);
-    for (int y = 8; y < 208; y += 24)
+    for (int y = 8; y < bottom; y += 24)
       for (int x = 4; x < 252; x += 24) {
-        int tx = (ox + x) >> 3 & 63, ty = (oy + y) >> 3 & 63;
+        int tx = (ox + x) >> 3 & 63, ty = (oy + y) >> 3 & (size == 3 ? 63 : 31);
         u32 a = ((g.bgsc[bg] & 0xfc) << 8) + ((ty & 31) << 5 | (tx & 31)) + (tx & 32 ? 0x400 : 0) + (ty & 32 ? 0x800 : 0);
         u16 shown = g.vram[a & 0x7fff], expect = wide_tile(bg, ox + x, oy + y);
         used += (shown | expect) != 0;
         good += shown == expect && shown;
       }
   }
-  return used >= 24 && good * 10 >= used * 9;
+  return used >= bottom / 9 && good * 10 >= used * 9;
 }
 
 // The attract mode shows the track through a BG3 stencil that is only as wide as

@@ -25,10 +25,27 @@ Requires CMake 3.16+, Python 3, SDL2 and GCC or Clang (on Windows: MSYS2/MinGW).
 
 One ROM is enough; only the regions present at build time are included.
 
+### Windows
+
+Install [MSYS2](https://www.msys2.org), open its **UCRT64** terminal and run:
+
+    pacman -S --needed git mingw-w64-ucrt-x86_64-{gcc,cmake,ninja,python,SDL2}
+    cd /x/BMFM-Recomp               # the folder of this repository; ROMs go to its roms folder
+    cmake -S . -B build -G Ninja
+    cmake --build build
+    cp /ucrt64/bin/SDL2.dll build/
+    ./build/bikermice.exe
+
+`build/bikermice.exe` and `build/SDL2.dll` are all that is needed to run the game. Visual Studio's compiler is not supported.
+`cmake-mingw.cmake` cross-compiles the same program on Linux.
+
 ## Enhancements
 
-- Widescreen (16:10, 16:9, 21:9) in single-player races: real track and opponents, not a stretched picture.
-  Menus and two-player split screen keep the original format.
+- Widescreen (16:10, 16:9, 21:9) in races, split screen included: real track and opponents, not a stretched
+  picture. Menus keep the original format.
+- Motion interpolation for displays of 75 Hz and more
+- Replacement music from your own files
+- Two-player games over the network, with rollback
 - Optional removal of the sprites-per-line limit
 - Save states, rewind, fast forward, resume where you left off
 - Keyboard and game controllers, both rebindable
@@ -42,11 +59,38 @@ One ROM is enough; only the regions present at build time are included.
 | F5 / F7, 0-9 | save / load state, choose slot |
 | Backspace / Tab | rewind / fast forward (hold) |
 | P, O | pause, advance one frame |
-| F2 / F3 | widescreen / sprite limit |
+| F2 / F3 / F4 | widescreen / sprite limit / motion interpolation |
 | F11, Ctrl+R, Esc | fullscreen, reset, quit |
 
 Everything else is in `bikermice.ini`, created on first start in the user data directory
 (`~/.local/share/BikerMiceRecomp` on Linux, `%APPDATA%\BikerMiceRecomp` on Windows).
+
+## Replacement music
+
+Put Ogg Vorbis or WAV files into a folder `music`, either in the folder you start the game from or next to
+`bikermice.ini`. The file name is the number of the song, for example `music/43.ogg`. Sound effects and voices
+stay, songs without a file play as usual. Files loop as a whole; name one `43.once.ogg` to play it only once.
+`music_volume` in `bikermice.ini` adjusts the level. Numbers known so far, the same in both regions:
+
+| Song | |
+|---|---|
+| 4a / 4b | intro / title screen |
+| 4d | player selection |
+| 4e / 4f | track introduction / start of the race |
+| 43 | race (first track) |
+
+## Online play
+
+    bikermice --host                # player 1
+    bikermice --join ADDRESS        # player 2, or ADDRESS:PORT
+
+Both players need the same version of this program and a ROM of the same region. The host's router has to forward
+UDP port 7245 (`net_port`) unless both are in one network or VPN. The game starts from the title screen once both
+are connected; choose a two-player mode there. The host's picture format and `net_delay` apply to both sides.
+Save states, rewind, pause and fast forward are off during a session. Traffic is not encrypted, and the host accepts
+the first player who connects.
+
+To try it on one computer, start `--host` and `--join 127.0.0.1` in two windows.
 
 ## How it works
 
@@ -54,14 +98,32 @@ Everything else is in `bikermice.ini`, created on first start in the user data d
 - `src/core/cpu_ops.h` defines each instruction once, for both the generated code and the interpreter.
 - `src/core/exec.c` dispatches blocks; code the recompiler did not find falls back to the interpreter.
 - `src/core/widescreen.c` draws the extra columns from the level data in work RAM.
+- `src/core/dsp.c` tracks which voices belong to the music, so that replaced songs can be left out of the mix.
+- `src/port/net.c` runs frames with a guess of the remote input and replays them from a saved state if it was wrong.
 - `config/*.hints` lists entry points that cannot be found statically. To extend it, record a session with
   `headless ROM --interp --input ... --coverage FILE`, then run `recomp.py ROM --hints config/usa.hints --learn FILE`.
 
-`ctest --test-dir build` runs the recompiled code and the interpreter side by side and compares the complete machine state.
+## Tests
+
+`ctest --test-dir build --output-on-failure -j 3`
+
+- `lockstep_*` run the recompiled code and the interpreter side by side and compare the complete machine state:
+  the attract mode, a single-player race and the menus.
+- `netplay_*` play a two-player race between two processes over a simulated line (10 % loss, 15-22 ms each way) and
+  compare the result with the same race played offline. By hand, in two terminals; both must print the same number:
+
+      build/nettest roms/usa.sfc host 47300 3600 10 15
+      build/nettest roms/usa.sfc join 47300 3600 10 15
+
+## Status
+
+All tests pass for both regions on Linux. The Windows build was cross-compiled and has only been run under Wine
+(USA: same results as Linux, and an online session between a Windows and a Linux process); it has not run on a real
+Windows system yet. Not tested so far: controllers and sound by ear, high refresh rate displays, online play over
+the internet, tracks after the first, and macOS.
 
 ## Roadmap
 
-- Widescreen for two-player split screen
 - HUD anchored to the edges in widescreen
 - Coverage of all tracks, the shop, battle mode and the ending
-- Windows and macOS builds have not been tested yet
+- Remaining song numbers for replacement music
