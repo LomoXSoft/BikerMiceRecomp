@@ -15,6 +15,7 @@
 #include "widescreen.h"
 
 u16 g_light_tag[MAX_H][MAX_W];
+u8 g_light_under[MAX_H][MAX_W];
 
 enum { CELL = 4, CW = MAX_W / CELL + 1, CH = MAX_H / CELL + 1 }; // the light is kept in cells of 4 x 4 pixels
 enum { NEAR = 1, FAR = 5 };          // how far it spreads, in cells: a halo around the lamp, and the room it lights
@@ -60,7 +61,7 @@ static const Shine k_style[STYLES][8] = {
 // The planks of the beach have the colours of those torches, so there it is by the piece of the track.
 static const Shine k_dusk[STYLES][4] = {{{63, 5}, {79, 5}, {95, 5}}, {{106, 16}, {107, 16}}, {{0, 0}}, {{0, 0}}, {{0, 0}}};
 static const u16 k_dusk_piece[STYLES][4] = {{0}, {0x3ae0, 0x3b40, 0x3b60}, {0}, {0}, {0}};
-enum { CITY = 0 };
+enum { CITY = 0, BEACH = 1 };
 // The doors of the city have the colour of its windows, and stay dark. Their places: the piece
 // of the track, and a bit for each 4 by 4 pixels of it, row by row.
 typedef struct { u16 piece; u64 where; } Door;
@@ -73,19 +74,29 @@ static const Door k_door[] = {
 static const float k_pane[3] = {1.0f, 0.80f, 0.42f}, k_pane_gain = 1.4f, k_night_glow = 2.0f;
 // Sprites, on every track: fire and explosions, the electric blue, and the row that flickers for lightning.
 static const u8 k_sprites[] = {232, 233, 234, 236, 237, 238, 239, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250};
+// On the beach the last of those palettes belongs to the dolphins, and water that splashes is
+// drawn in the blue of the electric: neither is a light. The splashes go by their pieces.
+enum { DOLPHINS = 240, SPARKS = 6 };
+static const u16 k_splash[] = {0x0ca, 0x0cc, 0x0ee, 0x106, 0x12a, 0x140, 0x14e};
 
 // The riders. The game keeps two records of 0x50 bytes for each of the six; its places are
 // those of the track seen from above, which the picture shows turned by 45 degrees and
 // flattened: to the right is x + y, down is (y - x) / 2, and a rider's height lifts it, a
 // pixel for each step. A bike is about 34 long.
 enum { RIDERS = 6, BODY = 0x700, RECORD = 0x50, HORIZON = 1024 };
-enum { AT = 0x08, HEIGHT = 0x14, ACT = 0x24, FACING = 0x26, LIFT = 0x4e, AHEAD = 8, GROUND = 1, IN_AIR = 2 };
+enum { POSE = 0x00, AT = 0x08, HEIGHT = 0x14, ACT = 0x24, FACING = 0x26, LIFT = 0x4e, AHEAD = 8, GROUND = 1, IN_AIR = 2, SUNK = 3, BURNT = 8 };
 enum { REACH = 150, REAR = 15, BRAKE_FRAMES = 10, PACES = 5, JUMP = 48 };
 
 // The six machines, each with the lamps its drawing has. Whoever rides in a place has brought
 // their colours into its sprite palette, and two of those tell who it is.
 enum { SIGN_A = 11, SIGN_B = 9 };
 enum { THROTTLE, MODO, VINNIE, LIMBURGER, GREASE_PIT, KARBUNKLE, SOMEONE };
+// A bike has more drawings than the sixteen: for each way it looks there is one that leans into
+// a turn to the left, one to the right, one in the air, and two reared up on the back wheel,
+// half and full. The game says which one it shows, and mirrors some. The lamp is somewhere else in
+// each: these are read off the drawings as well, as the game has them before it mirrors them.
+typedef struct { u16 drawing; s8 x, y; u8 reared; } Lamp; // reared: 0, HALF_UP or FULL_UP
+enum { HALF_UP = 1, FULL_UP = 2, MIRROR = -2, MIRRORED = 0x40 }; // a mirrored drawing has x at MIRROR - x
 typedef struct {
   u16 sign[2];
   int lamps;                 // one, or two side by side
@@ -96,6 +107,8 @@ typedef struct {
   u16 chrome, metal;         // the colours of its palette that are polished metal, and duller metal: a bit each
   const s8 (*drawn)[2];      // where its lamps are in each of its sixteen drawings, or the middle between its two, if not where ahead and high have them
   bool floats;               // it hovers, now higher and now lower
+  const Lamp *poses;         // where its lamp is in each drawing the game has of it, if that is known
+  int count;
 } Machine;
 // The game has sixteen drawings of a machine, one for each sixteenth of the round, and they are
 // drawings, not views of one model: a lamp is not always where a model would have it. These
@@ -110,16 +123,68 @@ static const s8 k_limburger_lamp[DRAWINGS][2] = {{12, -8}, {16, -4}, {18, 1}, {1
                                                  {-13, 8}, {-16, 6}, {-19, 4}, {-17, -4}, {-13, -8}, {-10, -10}, {0, -12}, {9, -10}};
 static const s8 k_karbunkle_lamp[DRAWINGS][2] = {{10, -22}, {14, -20}, {16, -15}, {14, -15}, {11, -12}, {7, -9}, {0, -9}, {-8, -8},
                                                  {-13, -12}, {-16, -14}, {-19, -15}, {-17, -21}, {-14, -20}, {-9, -24}, {-1, -24}, {6, -24}};
+static const Lamp k_throttle_poses[] = {
+  {0x4000, 1, -25, 0}, {0x400a, 6, -24, 0}, {0x4014, 10, -22, 0}, {0x4022, 13, -20, 0}, {0x4030, 13, -18, 0},
+  {0x4040, 11, -16, 0}, {0x404e, 9, -13, 0}, {0x405c, 5, -12, 0}, {0x4068, 0, -11, 0}, {0x4074, -7, -12, 0},
+  {0x4080, -11, -13, 0}, {0x408e, -13, -16, 0}, {0x409c, -15, -18, 0}, {0x40ac, -12, -21, 0}, {0x40ba, -9, -23, 0},
+  {0x40c8, -4, -24, 0}, {0x40d2, -8, -25, 0}, {0x40e6, 11, -24, 0}, {0x40fa, 1, -33, 1}, {0x4104, 1, -31, 2},
+  {0x410e, 1, -24, 0}, {0x4122, -1, -25, 0}, {0x413a, 9, -24, 0}, {0x4150, 1, -33, 1}, {0x415a, -3, -31, 2},
+  {0x4164, 5, -24, 0}, {0x4178, 5, -24, 0}, {0x4192, 12, -21, 0}, {0x41aa, 3, -32, 1}, {0x41b8, -4, -32, 2},
+  {0x41c6, 11, -22, 0}, {0x41de, 9, -22, 0}, {0x41fa, 14, -18, 0}, {0x4212, 5, -31, 1}, {0x421e, -4, -32, 2},
+  {0x422a, 13, -20, 0}, {0x4244, 13, -22, 0}, {0x4262, 12, -14, 0}, {0x427a, 2, -28, 1}, {0x4288, -5, -32, 2},
+  {0x4294, 16, -16, 0}, {0x42ac, 15, -18, 0}, {0x42ca, 9, -11, 0}, {0x42e2, 4, -29, 1}, {0x42f0, -5, -35, 2},
+  {0x42fe, 14, -13, 0}, {0x4318, 16, -15, 0}, {0x4330, 1, -8, 0}, {0x4348, 3, -28, 1}, {0x4354, -3, -35, 2},
+  {0x4362, 10, -10, 0}, {0x437c, 14, -13, 0}, {0x4394, -5, -9, 0}, {0x43ac, 1, -27, 1}, {0x43b8, -2, -36, 2},
+  {0x43c4, 6, -8, 0}, {0x43da, 10, -10, 0}, {0x43f2, -12, -10, 0}, {0x440a, 0, -22, 1}, {0x4414, 0, -27, 2},
+  {0x4420, -1, -9, 0},
+};
+static const Lamp k_modo_poses[] = {
+  {0x448c, 0, -26, 0}, {0x4496, 5, -22, 0}, {0x44a0, 7, -24, 0}, {0x44ac, 10, -21, 0}, {0x44b8, 9, -19, 0},
+  {0x44c6, 10, -16, 0}, {0x44d2, 6, -14, 0}, {0x44e0, 3, -12, 0}, {0x44ec, 0, -13, 0}, {0x44f8, -3, -12, 0},
+  {0x4504, -6, -14, 0}, {0x4512, -10, -16, 0}, {0x451e, -9, -19, 0}, {0x452c, -10, -21, 0}, {0x4538, -7, -24, 0},
+  {0x4544, -5, -22, 0}, {0x454e, -8, -24, 0}, {0x4562, 9, -24, 0}, {0x4576, 0, -30, 1}, {0x457e, 0, -31, 2},
+  {0x459e, -4, -21, 0}, {0x45b6, 5, -22, 0}, {0x45c6, 0, -26, 1}, {0x45d0, -1, -28, 2}, {0x45f0, 4, -23, 0},
+  {0x4608, 14, -16, 0}, {0x461c, 1, -26, 1}, {0x4628, -5, -29, 2}, {0x4634, 5, -22, 0}, {0x464a, 6, -23, 0},
+  {0x466a, 8, -17, 0}, {0x4682, 2, -26, 1}, {0x4690, -6, -32, 2}, {0x46a0, 9, -16, 0}, {0x46bc, 9, -22, 0},
+  {0x46dc, 10, -12, 0}, {0x46f6, 1, -27, 1}, {0x4704, -8, -33, 2}, {0x4714, 7, -20, 0}, {0x4732, 14, -18, 0},
+  {0x4750, 6, -9, 0}, {0x4768, 2, -26, 1}, {0x4776, -5, -34, 2}, {0x4786, 10, -15, 0}, {0x47a2, 12, -14, 0},
+  {0x47c2, 0, -9, 0}, {0x47ce, 7, -14, 0}, {0x47da, 2, -25, 1}, {0x47e6, -4, -34, 2}, {0x4810, 11, -11, 0},
+  {0x4828, -6, -8, 0}, {0x4840, 1, -24, 1}, {0x484a, -4, -34, 2}, {0x486e, 9, -10, 0}, {0x4886, -9, -10, 0},
+  {0x489e, 0, -25, 1}, {0x48a6, 0, -34, 2},
+};
+static const Lamp k_vinnie_poses[] = {
+  {0x492e, 0, -20, 0}, {0x4936, 7, -20, 0}, {0x4940, 13, -16, 0}, {0x494c, 16, -14, 0}, {0x495c, 17, -11, 0},
+  {0x496a, 14, -8, 0}, {0x4978, 13, -3, 0}, {0x4986, 7, -2, 0}, {0x4992, -1, -4, 0}, {0x499a, -8, -2, 0},
+  {0x49a6, -16, -3, 0}, {0x49b4, -17, -8, 0}, {0x49c2, -19, -11, 0}, {0x49d0, -18, -14, 0}, {0x49e0, -15, -16, 0},
+  {0x49ec, -7, -20, 0}, {0x49f6, -3, -17, 0}, {0x4a0a, 2, -17, 0}, {0x4a1e, 0, -27, 1}, {0x4a26, 0, -29, 2},
+  {0x4a40, -2, -17, 0}, {0x4a56, 8, -18, 0}, {0x4a68, 5, -26, 1}, {0x4a72, 1, -29, 2}, {0x4a90, 6, -15, 0},
+  {0x4aa8, 16, -10, 0}, {0x4abc, 8, -25, 1}, {0x4aca, 1, -29, 2}, {0x4aec, 10, -13, 0}, {0x4b06, 18, -8, 0},
+  {0x4b1a, 10, -23, 1}, {0x4b2a, 0, -30, 2}, {0x4b52, 15, -11, 0}, {0x4b6e, 18, -3, 0}, {0x4b84, 9, -21, 1},
+  {0x4b94, 0, -29, 2}, {0x4bc2, 16, -8, 0}, {0x4bdc, 10, -4, 0}, {0x4bf4, 8, -19, 1}, {0x4c04, -1, -28, 2},
+  {0x4c2c, 15, -3, 0}, {0x4c46, 7, 0, 0}, {0x4c5c, 7, -16, 1}, {0x4c68, 0, -27, 2}, {0x4c90, 11, -3, 0},
+  {0x4ca4, 1, 2, 0}, {0x4cb4, 3, -16, 1}, {0x4cbe, -1, -28, 2}, {0x4cde, 4, -2, 0}, {0x4cf2, -7, -2, 0},
+  {0x4d06, -1, -16, 1}, {0x4d0e, -1, -28, 2},
+};
+static const Lamp k_grease_pit_poses[] = {
+  {0x4e80, -2, -5, 0}, {0x4e8a, 7, -6, 0}, {0x4e92, 13, -8, 0}, {0x4e98, 17, -12, 0}, {0x4ea2, 19, -15, 0},
+  {0x4eaa, 18, -19, 0}, {0x4eb4, 15, -21, 0}, {0x4ebc, 7, -24, 0}, {0x4ec2, 0, -28, 0}, {0x4ee4, 13, -7, 0},
+  {0x4eec, 18, -10, 0}, {0x4f1a, 0, -19, 1}, {0x4f26, 4, -19, 1}, {0x4f2a, 9, -21, 1}, {0x4f30, 13, -23, 1},
+  {0x4f38, 13, -26, 1}, {0x4f42, 12, -29, 1}, {0x4f4c, 9, -31, 1}, {0x4f54, 4, -33, 1}, {0x4f5c, 1, -33, 1},
+  {0x4f66, 0, -28, 2}, {0x4f72, 1, -29, 2}, {0x4f76, 3, -28, 2}, {0x4f7e, 3, -30, 2}, {0x4f86, 5, -28, 2},
+  {0x4f8e, 3, -31, 2}, {0x4f98, 2, -30, 2}, {0x4fa0, 1, -32, 2}, {0x4fa8, 1, -32, 2},
+};
+#define POSES(of) of, (int)(sizeof of / sizeof *of)
 static const Machine k_machine[] = {
-  {{0x1dd8, 0x50e3}, 1, 0, 13, 19, 132, 0.40f, 1.00f, {0.42f, 0.50f, 0.66f}, 1.0f, 0x0006, 0x0008, k_throttle_lamp, false}, // one big round lamp with blue glass, at the side of the fork
-  {{0x1cff, 0x4cc8}, 1, 0, 6, 17, 122, 0.34f, 0.90f, {0.52f, 0.52f, 0.54f}, 0.9f, 0x0002, 0x0004, NULL, false}, // a white lamp at the top of the long fork, below the handlebars
-  {{0x4ce7, 0x7def}, 1, 0, 17, 10, 146, 0.26f, 1.05f, {0.58f, 0.53f, 0.36f}, 1.3f, 0x0020, 0x0008, k_vinnie_lamp, false}, // a lamp in the tip of the fairing with a long, narrow beam; a big red rear light
-  {{0x110c, 0x04e2}, 2, 8, 12, 22, 84, 0.50f, 0.80f, {0.80f, 0.16f, 0.10f}, 0, 0x0020, 0x0010, k_limburger_lamp, true}, // two red lamps on the front of the tub, which floats
-  {{0x1172, 0x18da}, 1, 0, 15, 15, 92, 0.30f, 0.70f, {0.62f, 0.40f, 0.15f}, 0.5f, 0x0100, 0x0080, NULL, false}, // a small old lamp half way down a very long fork
-  {{0x0efe, 0x40f9}, 2, 8.5f, 11, 16, 98, 0.40f, 0.80f, {0.62f, 0.52f, 0.12f}, 0, 0, 0x0400, k_karbunkle_lamp, false}, // two round yellow globes at the front of the walker, as high as its legs: wide light
-  {{0, 0}, 1, 0, 12, 12, 124, 0.36f, 1.00f, {0.50f, 0.47f, 0.38f}, 1.0f, 0, 0, NULL, false}, // not known, as while a hit changes its colours for the first time
+  {{0x1dd8, 0x50e3}, 1, 0, 13, 19, 132, 0.40f, 1.00f, {0.42f, 0.50f, 0.66f}, 1.0f, 0x0006, 0x0008, k_throttle_lamp, false, POSES(k_throttle_poses)}, // one big round lamp with blue glass, at the side of the fork
+  {{0x1cff, 0x4cc8}, 1, 0, 6, 17, 122, 0.34f, 0.90f, {0.52f, 0.52f, 0.54f}, 0.9f, 0x0002, 0x0004, NULL, false, POSES(k_modo_poses)}, // a white lamp at the top of the long fork, below the handlebars
+  {{0x4ce7, 0x7def}, 1, 0, 17, 10, 146, 0.26f, 1.05f, {0.58f, 0.53f, 0.36f}, 1.3f, 0x0020, 0x0008, k_vinnie_lamp, false, POSES(k_vinnie_poses)}, // a lamp in the tip of the fairing with a long, narrow beam; a big red rear light
+  {{0x110c, 0x04e2}, 2, 8, 12, 22, 84, 0.50f, 0.80f, {0.80f, 0.16f, 0.10f}, 0, 0x0020, 0x0010, k_limburger_lamp, true, NULL, 0}, // two red lamps on the front of the tub, which floats
+  {{0x1172, 0x18da}, 1, 0, 15, 15, 92, 0.30f, 0.70f, {0.62f, 0.40f, 0.15f}, 0.5f, 0x0100, 0x0080, NULL, false, POSES(k_grease_pit_poses)}, // a small old lamp half way down a very long fork
+  {{0x0efe, 0x40f9}, 2, 8.5f, 11, 16, 98, 0.40f, 0.80f, {0.62f, 0.52f, 0.12f}, 0, 0, 0x0400, k_karbunkle_lamp, false, NULL, 0}, // two round yellow globes at the front of the walker, as high as its legs: wide light
+  {{0, 0}, 1, 0, 12, 12, 124, 0.36f, 1.00f, {0.50f, 0.47f, 0.38f}, 1.0f, 0, 0, NULL, false, NULL, 0}, // not known, as while a hit changes its colours for the first time
 };
 static u8 s_who[6] = {SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE};
+static const Lamp *s_pose[6]; // the drawing each shows, NULL if its lamp is not known in it
 // Karbunkle's walker fires a jet below it while it is in the air. The jet has the yellow of
 // the globes, and sits lower than they do. Its light stays where it burns, between the legs.
 enum { JET_PIXELS = 30, JET_BELOW = 8, JET_WIDE = 12, JET_HIGH = 8 };
@@ -136,6 +201,8 @@ typedef struct {
   float x, y, z, hx, hy; // z: its height, with its jumps
   float px, py;          // the way its drawing looks
   int drawing;           // which of the sixteen
+  u16 pose;              // which drawing the game shows of it, by the game's own name for it
+  bool mirrored;
   float lift;            // how high it floats, if it does
   float pace[PACES];
   int brake;
@@ -170,8 +237,9 @@ static u8 s_solved[CH][CW];
 
 static float s_weight[LIGHT_LAYERS][256];
 #define LAYER(tag) ((tag) >> 8 & 7)
-#define WEIGHT(tag) s_weight[LAYER(tag)][(tag) & 0xff]
+#define WEIGHT(tag) ((tag) & LIGHT_DULL ? 0 : s_weight[LAYER(tag)][(tag) & 0xff])
 static int s_style = -1;
+static unsigned s_clock; // frames, for what moves by itself
 static float s_linear[256];
 static float s_light[3][CH][CW], s_wide[3][CH][CW];
 static float s_dusk[256]; // what the upper layer of the track adds at night
@@ -184,7 +252,8 @@ static void set_style(int style) {
   memset(s_weight, 0, sizeof s_weight);
   if (style >= 0 && style < STYLES)
     for (int i = 0; i < 8 && k_style[style][i].weight; i++) s_weight[0][k_style[style][i].index] = k_style[style][i].weight / 16.0f;
-  for (unsigned i = 0; i < sizeof k_sprites; i++) s_weight[LIGHT_OBJ][k_sprites[i]] = 1;
+  for (unsigned i = 0; i < sizeof k_sprites; i++)
+    if (style != BEACH || k_sprites[i] < DOLPHINS) s_weight[LIGHT_OBJ][k_sprites[i]] = 1;
   memset(s_dusk, 0, sizeof s_dusk);
   if (style >= 0 && style < STYLES)
     for (int i = 0; i < 4 && k_dusk[style][i].weight; i++) s_dusk[k_dusk[style][i].index] = k_dusk[style][i].weight / 16.0f;
@@ -382,6 +451,7 @@ static bool shadow_drawn(void) {
 }
 
 void lights_begin_frame(void) {
+  s_clock++;
   memcpy(s_before, s_bike, sizeof s_bike);
   memcpy(s_bike, s_next, sizeof s_bike);
   s_shadows = wide_scene() && shadow_drawn();
@@ -389,12 +459,21 @@ void lights_begin_frame(void) {
 
 bool lights_shadow(int tile, int palette) { return s_shadows && tile == SHADOW_TILE && palette == SHADOW_PALETTE; }
 
+bool lights_dull(int tile, int palette) { // asked while a frame is drawn, before lights_apply has seen which track it is
+  if (palette != SPARKS || (g.wram[COURSE] | g.wram[COURSE + 1] << 8) / PER_STYLE != BEACH) return false;
+  for (unsigned i = 0; i < sizeof k_splash / sizeof *k_splash; i++)
+    if (tile == k_splash[i]) return true;
+  return false;
+}
+
 void lights_end_frame(void) {
   for (int k = 0; k < RIDERS; k++) {
     const u8 *body = g.wram + BODY + k * RECORD;
     Bike *b = &s_next[k], was = *b;
     int act = word(body + ACT);
-    b->on = act != 0;
+    // A rider that fell in the sea is gone until the crane has set it back on the track, and
+    // one that a bomb caught is a heap of soot for a while: no lamp burns on either.
+    b->on = act != 0 && act != SUNK && act != BURNT;
     b->x = place(body + AT);
     b->y = place(body + AT + 4);
     b->air = act == IN_AIR;
@@ -404,6 +483,8 @@ void lights_end_frame(void) {
     // its drawing has them, and that is one of sixteen.
     int facing = word(body + FACING) & 0xff;
     b->drawing = facing * DRAWINGS / 256;
+    b->pose = (u16)word(body + POSE);
+    b->mirrored = body[POSE + 2] & MIRRORED;
     b->lift = (float)word(body + LIFT);
     float turn = (facing - AHEAD) * (6.2831853f / 256), drawn = b->drawing * (6.2831853f / DRAWINGS);
     b->hx = cosf(turn);
@@ -421,6 +502,13 @@ void lights_end_frame(void) {
   }
 }
 
+// The drawing a machine shows, if it is one of those its lamp is known in.
+static const Lamp *pose_of(const Machine *m, const Bike *b) {
+  for (int i = 0; i < m->count; i++)
+    if (m->poses[i].drawing == b->pose) return &m->poses[i];
+  return NULL;
+}
+
 void lights_line(int line) {
   s_known[line - 1] = wide_origin(0, line, &s_ox[line - 1], &s_oy[line - 1]);
 }
@@ -428,8 +516,12 @@ void lights_line(int line) {
 // Where a lamp sits in the picture, from the point of the road its machine stands on.
 static void lamp_at(const Machine *m, const Bike *b, int i, float *u, float *v) {
   const float side = m->lamps > 1 ? (i ? m->apart : -m->apart) / 2 : 0, lift = m->floats ? b->lift : 0;
+  const Lamp *pose = s_pose[b - s_bike];
   float lx = side * b->py, ly = -side * b->px;
-  if (m->drawn) {
+  if (pose) {
+    *u = b->mirrored ? MIRROR - pose->x : pose->x;
+    *v = pose->y;
+  } else if (m->drawn) {
     *u = m->drawn[b->drawing][0] + lx + ly;
     *v = m->drawn[b->drawing][1] + (ly - lx) / 2 - lift;
   } else {
@@ -491,20 +583,27 @@ static void footing(int top, int bottom, int width, int w, int h) {
 // round as it is wide. On what stands in its way, and faces it (facing above 0, 1 for head-on), the
 // middle shows as a round, brighter spot; ON_GROUND is for what lies under it.
 #define ON_GROUND 0
+static const float k_reared_back[] = {0, 5, 11}, k_reared_up[] = {0, 11, 15}, k_reared_climb[] = {0, 0.5f, 0.85f}; // by Lamp.reared
 static float shine(const Machine *m, const Bike *now, float tx, float ty, float up, float facing) {
   float along = tx * now->hx + ty * now->hy, across = tx * now->hy - ty * now->hx, lamp = 0;
+  // A bike reared up on its back wheel carries its lamp further back and higher, and the lamp
+  // looks up: the beam climbs as it goes, leaves the road, and meets what stands higher up.
+  const Lamp *pose = s_pose[now - s_bike];
+  const int reared = pose ? pose->reared : 0;
+  const float ahead = m->ahead - k_reared_back[reared], high = m->high + k_reared_up[reared], climb = k_reared_climb[reared];
   for (int i = 0; i < m->lamps; i++) {
     float side = m->lamps > 1 ? (i ? m->apart : -m->apart) / 2 : 0;
     // the beam meets the road the further ahead, the higher the lamp sits
-    float a = along - m->ahead - m->high * 0.8f, off = across - side;
+    float a = along - ahead - m->high * 0.8f, off = across - side;
     if (off < 0) off = -off;
     if (a > 0 && a < m->reach) {
-      float part = a / m->reach, over = up - m->high * (1 - part), round = 4 + a * m->spread, spot = 1;
+      float part = a / m->reach, rise = a * climb, over = up - high * (1 - part) - rise, round = 4 + a * m->spread, spot = 1;
       if (facing > 0) {
-        float mid = up - m->high * (1 - part / 2), core = 1 - sqrtf(off * off + mid * mid) / (k_core * round + 3);
+        float mid = up - high * (1 - part / 2) - rise, core = 1 - sqrtf(off * off + mid * mid) / (k_core * round + 3);
         spot = k_dome + (core > 0 ? k_spot * core * core * facing : 0);
       }
       if (over > 0) off = sqrtf(off * off + over * over);
+      else if (climb > 0 && up < rise) off = sqrtf(off * off + (rise - up) * (rise - up)); // under a beam that climbs
       float edge = 1 - off / round, start = part * 12, fade = 1 - part;
       if (edge > 0) lamp += (now->air ? 0.5f : 1) * edge * edge * (3 - 2 * edge) * fade * sqrtf(fade) * (start < 1 ? start : 1) * spot;
     }
@@ -827,6 +926,227 @@ static void light_view(int width, int top, int bottom) {
   }
 }
 
+// The sea of the beach. The game draws it once and it never moves. Here it does: its own
+// drawing sways a pixel or two, in slow waves that cross each other, and on the open water
+// short wavelets come, drift and go. Where the game drew a shore, a line of foam runs up to it
+// and falls back, and in daylight the open water glints. All of it holds to the track, not to the screen, and it
+// is the sea alone: the ground of the beach is drawn with it, sand and water in one layer, so
+// what is water is told by its place in the palette. Those places are the same on every beach,
+// blue by day and purple at sunset.
+enum { SWAY_A = 19, SWAY_B = 37, SWAY_C = 29, SWAY_D = 41, WAVELET_W = 16, WAVELET_H = 8, WAVELET_LIFE = 56 };
+enum { FOAM = 47, DEEP_A = 43, DEEP_B = 92, FLAT_A = 45, FLAT_B = 61 }; // the lightest colour of the shore; the open sea, deep and shallow
+enum { SURF = 11, SURF_A = 96, SURF_B = 144, SURF_EVERY = 140, OFFSHORE = 255, MAYBE = 254, SEEN = 253, SHORELINE = 10 };
+enum { SEA = 1, PAINTED, PAINTED_RIM }; // what s_wet says // how far out the foam starts, in half pixels
+enum { GLINT_W = 24, GLINT_H = 12, GLINT_LIFE = 12 };
+static bool water(int i) { return (i >= 41 && i <= 47) || (i >= 61 && i <= 63) || (i >= 91 && i <= 95); }
+static bool rim(int i) { return i == 46 || i == 47 || i == 62 || i == 63 || i == 94 || i == 95; } // the pale line the game draws along a shore
+static bool open_sea(int i) { return i == DEEP_A || i == DEEP_B || i == FLAT_A || i == FLAT_B; }
+static u8 s_far[MAX_H][MAX_W]; // from the shore, in half pixels
+static int s_run[MAX_H * MAX_W];
+static u32 toward(u32 was, const float to[3], float part) {
+  u32 out = was & 0xff000000;
+  for (int k = 0; k < 3; k++) {
+    const float v0 = (float)(was >> (16 - 8 * k) & 255);
+    out |= (u32)(v0 + (to[k] - v0) * part + 0.5f) << (16 - 8 * k);
+  }
+  return out;
+}
+static u32 s_sea[MAX_H][MAX_W];
+static u8 s_wet[MAX_H][MAX_W];
+
+static int wrap(int a, int n) { return (a %= n) < 0 ? a + n : a; }
+static int cell_of(int a, int n) { return a >= 0 ? a / n : -((-a + n - 1) / n); }
+static u32 chance(int a, int b) {
+  u32 x = (u32)a * 374761393u + (u32)b * 668265263u;
+  x = (x ^ x >> 13) * 1274126177u;
+  return x ^ x >> 16;
+}
+
+static void sea(int width, int top, int bottom) {
+  const int mid = (top + bottom) / 2;
+  if (!s_known[mid]) return;
+  const int ox = s_ox[mid] - g_opt.extra, oy = s_oy[mid] - mid; // of the picture's corner on the track
+  const float t = (float)s_clock - g_light_back;
+  // A rock that stands in the sea is of the layer above, and the water around its foot is
+  // painted into it, in the sea's own colours. That water stays as it is, but foam may cross it.
+  u8 painted[256];
+  for (int i = 0; i < 256; i++) {
+    painted[i] = 0;
+    for (int k = 41; k <= 47; k++)
+      if (g.cgram[i] == g.cgram[k]) painted[i] = k >= 46 ? PAINTED_RIM : PAINTED;
+  }
+  bool any = false;
+  for (int y = top; y < bottom; y++) {
+    const u8 *under = g_light_under[y];
+    const u16 *tag = g_light_tag[y];
+    for (int x = 0; x < width; x++) {
+      s_wet[y][x] = water(under[x]) ? SEA : tag[x] != LIGHT_NONE && LAYER(tag[x]) == 0 ? painted[tag[x] & 255] : 0;
+      any |= s_wet[y][x] == SEA;
+    }
+    memcpy(s_sea[y], g_fb[y], width * sizeof(u32));
+  }
+  if (!any) return;
+  float a[SWAY_A], b[SWAY_B], c[SWAY_C], d[SWAY_D];
+  for (int i = 0; i < SWAY_A; i++) a[i] = 1.3f * sinf(6.2831853f * i / SWAY_A + t * 0.085f);
+  for (int i = 0; i < SWAY_B; i++) b[i] = 0.7f * sinf(6.2831853f * i / SWAY_B - t * 0.05f);
+  for (int i = 0; i < SWAY_C; i++) c[i] = 0.9f * sinf(6.2831853f * i / SWAY_C + t * 0.06f);
+  for (int i = 0; i < SWAY_D; i++) d[i] = 0.5f * sinf(6.2831853f * i / SWAY_D + t * 0.04f);
+  for (int y = top; y < bottom; y++) {
+    const int v = y + oy;
+    const float along = a[wrap(v, SWAY_A)];
+    int ib = wrap(ox + v, SWAY_B), ic = wrap(ox, SWAY_C), id = wrap(ox - 2 * v, SWAY_D);
+    u32 *px = g_fb[y];
+    for (int x = 0; x < width; x++) {
+      if (s_wet[y][x] == SEA) {
+        const int sx = x + (int)floorf(along + b[ib] + 0.5f), sy = y + (int)floorf(c[ic] + d[id] + 0.5f);
+        if (sx >= 0 && sx < width && sy >= top && sy < bottom && s_wet[sy][sx] == SEA) px[x] = s_sea[sy][sx];
+      }
+      if (++ib == SWAY_B) ib = 0;
+      if (++ic == SWAY_C) ic = 0;
+      if (++id == SWAY_D) id = 0;
+    }
+  }
+  // the wavelets: of five places of the sea two have one, each with its own time
+  const int now = (int)t;
+  const u16 pale = g.cgram[FOAM];
+  const float foam[3] = {(float)((pale & 31) << 3 | (pale & 31) >> 2), (float)((pale >> 5 & 31) << 3 | (pale >> 5 & 31) >> 2), (float)((pale >> 10 & 31) << 3 | (pale >> 10 & 31) >> 2)};
+  for (int cv = cell_of(oy + top, WAVELET_H) - 1; cv <= cell_of(oy + bottom, WAVELET_H); cv++)
+    for (int cu = cell_of(ox, WAVELET_W) - 1; cu <= cell_of(ox + width, WAVELET_W) + 1; cu++) {
+      const u32 h = chance(cu, cv);
+      if (h % 5 >= 2) continue;
+      const int every = 150 + (h >> 4) % 120, age = (now + (h >> 12) % every) % every;
+      if (age >= WAVELET_LIFE) continue;
+      static const u8 k_long[8] = {2, 3, 5, 6, 6, 5, 3, 2};
+      const int n = k_long[age * 8 / WAVELET_LIFE];
+      const int x0 = cu * WAVELET_W + (h >> 20) % (WAVELET_W - 6) - (age >> 3) - ox, y0 = cv * WAVELET_H + (h >> 26) % WAVELET_H - oy;
+      const float much = age >= 16 && age < 40 ? 1.0f : 0.5f;
+      for (int i = 0; i < n; i++) {
+        const int x = x0 + i, y = y0 + ((i == 0 || i == n - 1) && n > 3);
+        if (x < 1 || x >= width - 1 || y < top + 1 || y >= bottom - 1 || s_wet[y][x] != SEA) continue;
+        const u32 was = g_fb[y][x];
+        if (g_fb[y][x - 1] != was || g_fb[y][x + 1] != was || g_fb[y - 1][x] != was || g_fb[y + 1][x] != was) continue; // open water only
+        const float part = much * (g_light_under[y][x] == DEEP_A || g_light_under[y][x] == DEEP_B ? 0.22f : 0.5f); // the open sea is darker, and takes less
+        g_fb[y][x] = toward(was, foam, part);
+      }
+    }
+  // the shore is where land of this layer touches the pale line the game drew along it, and
+  // where a rock touches the pale line painted around its own foot, if that goes on for a
+  // while. A bridge has no such line and no shore. From a few pixels out a line of foam runs
+  // up to the shore, slower as it arrives, and then falls back and fades. Along the shore it
+  // does not all come in at once.
+  static float lag_a[SURF_A], lag_b[SURF_B];
+  if (lag_a[SURF_A / 4] == 0) {
+    for (int i = 0; i < SURF_A; i++) lag_a[i] = 0.35f * sinf(6.2831853f * i / SURF_A);
+    for (int i = 0; i < SURF_B; i++) lag_b[i] = 0.25f * sinf(6.2831853f * i / SURF_B + 1.3f);
+  }
+  bool shore = false;
+  for (int y = top; y < bottom; y++) memset(s_far[y], OFFSHORE, width);
+  for (int y = top; y < bottom; y++)
+    for (int x = 0; x < width; x++) {
+      const bool ground = rim(g_light_under[y][x]);
+      if (!ground && s_wet[y][x] != PAINTED_RIM) continue;
+      for (int j = y > top ? y - 1 : y; j <= y + 1 && j < bottom; j++)
+        for (int i = x > 0 ? x - 1 : x; i <= x + 1 && i < width; i++) {
+          if (s_wet[j][i]) continue;
+          if (ground) {
+            if (g_light_under[j][i]) s_far[j][i] = 0, shore = true;
+          } else if (s_far[j][i] == OFFSHORE && g_light_tag[j][i] != LIGHT_NONE && LAYER(g_light_tag[j][i]) == 0) s_far[j][i] = MAYBE;
+        }
+    }
+  for (int y = top; y < bottom; y++)
+    for (int x = 0; x < width; x++) {
+      if (s_far[y][x] != MAYBE) continue;
+      int n = 0, done = 0; // the foot of one thing: all of it that touches that line
+      s_run[n++] = y << 16 | x, s_far[y][x] = SEEN;
+      while (done < n) {
+        const int at = s_run[done++], ay = at >> 16, ax = at & 0xffff;
+        for (int j = ay > top ? ay - 1 : ay; j <= ay + 1 && j < bottom; j++)
+          for (int i = ax > 0 ? ax - 1 : ax; i <= ax + 1 && i < width; i++)
+            if (s_far[j][i] == MAYBE) s_run[n++] = j << 16 | i, s_far[j][i] = SEEN;
+      }
+      for (int i = 0; i < n; i++) s_far[s_run[i] >> 16][s_run[i] & 0xffff] = n >= SHORELINE ? 0 : OFFSHORE;
+      shore |= n >= SHORELINE;
+    }
+  if (shore) {
+    #define CLOSER(j, i, step) if (s_far[j][i] + step < far) far = s_far[j][i] + step
+    for (int y = top; y < bottom; y++)
+      for (int x = 0; x < width; x++) {
+        if (!s_wet[y][x]) continue;
+        int far = OFFSHORE;
+        if (x > 0) CLOSER(y, x - 1, 2);
+        if (y > top) {
+          CLOSER(y - 1, x, 2);
+          if (x > 0) CLOSER(y - 1, x - 1, 3);
+          if (x < width - 1) CLOSER(y - 1, x + 1, 3);
+        }
+        s_far[y][x] = (u8)far;
+      }
+    for (int y = bottom - 1; y >= top; y--)
+      for (int x = width - 1; x >= 0; x--) {
+        if (!s_wet[y][x]) continue;
+        int far = s_far[y][x];
+        if (x < width - 1) CLOSER(y, x + 1, 2);
+        if (y < bottom - 1) {
+          CLOSER(y + 1, x, 2);
+          if (x > 0) CLOSER(y + 1, x - 1, 3);
+          if (x < width - 1) CLOSER(y + 1, x + 1, 3);
+        }
+        s_far[y][x] = (u8)far;
+      }
+    #undef CLOSER
+    const float surf[3] = {(foam[0] + 2 * 255) / 3, (foam[1] + 2 * 255) / 3, (foam[2] + 2 * 255) / 3};
+    const float turn = t / SURF_EVERY;
+    for (int y = top; y < bottom; y++) {
+      const int v = y + oy;
+      int ia = wrap(ox + v, SURF_A), ib = wrap(ox - v, SURF_B);
+      for (int x = 0; x < width; x++) {
+        if (s_wet[y][x] && s_far[y][x] <= SURF + 3) {
+          float p = turn + lag_a[ia] + lag_b[ib];
+          p -= floorf(p);
+          float front, much;
+          if (p < 0.55f) { // it comes
+            const float q = p / 0.55f;
+            front = 1 + (SURF - 2) * (1 - q) * (1 - q), much = 0.45f + 0.55f * q;
+          } else { // and goes
+            const float q = (p - 0.55f) / 0.45f;
+            front = 1 + 3 * q, much = 1 - q;
+          }
+          const float off = fabsf(s_far[y][x] - 1 - front), part = much * (1 - off / 2.2f);
+          if (part > 0.12f) g_fb[y][x] = toward(g_fb[y][x], surf, part > 0.66f ? 0.85f : part > 0.36f ? 0.55f : 0.3f);
+        }
+        if (++ia == SURF_A) ia = 0;
+        if (++ib == SURF_B) ib = 0;
+      }
+    }
+  }
+  // the glints of the sun: a point that flares into a small cross and is gone, each time in
+  // another place
+  if (s_night) return;
+  const float glint[3] = {(foam[0] + 3 * 255) / 4, (foam[1] + 3 * 255) / 4, (foam[2] + 3 * 255) / 4};
+  for (int cv = cell_of(oy + top, GLINT_H) - 1; cv <= cell_of(oy + bottom, GLINT_H); cv++)
+    for (int cu = cell_of(ox, GLINT_W) - 1; cu <= cell_of(ox + width, GLINT_W) + 1; cu++) {
+      const u32 h = chance(cu + 7919, cv - 104729);
+      if (h % 4) continue;
+      const int every = 50 + (h >> 4) % 90, since = now + (int)((h >> 12) % every), age = since % every;
+      if (age >= GLINT_LIFE) continue;
+      const u32 where = chance((int)(h >> 8), since / every);
+      const int x = cu * GLINT_W + where % GLINT_W - ox, y = cv * GLINT_H + (where >> 8) % GLINT_H - oy;
+      if (x < 1 || x >= width - 1 || y < top + 1 || y >= bottom - 1) continue;
+      static const s8 k_arm[4][2] = {{-1, 0}, {1, 0}, {0, -1}, {0, 1}};
+      bool clear = open_sea(g_light_under[y][x]);
+      for (int i = 0; i < 4 && clear; i++) clear = open_sea(g_light_under[y + k_arm[i][1]][x + k_arm[i][0]]);
+      if (!clear) continue;
+      static const float k_heart[GLINT_LIFE] = {0.4f, 0.7f, 1, 1, 1, 1, 1, 1, 0.8f, 0.6f, 0.4f, 0.2f};
+      static const float k_arms[GLINT_LIFE] = {0, 0, 0.3f, 0.5f, 0.7f, 0.7f, 0.5f, 0.3f, 0, 0, 0, 0};
+      g_fb[y][x] = toward(g_fb[y][x], glint, k_heart[age]);
+      if (k_arms[age] > 0)
+        for (int i = 0; i < 4; i++) {
+          u32 *at = &g_fb[y + k_arm[i][1]][x + k_arm[i][0]];
+          *at = toward(*at, glint, k_arms[age]);
+        }
+    }
+}
+
 void lights_apply(int width, int height) {
   if (!wide_scene()) { // the palette only means this while a track is on the screen
     memset(s_who, SOMEONE, sizeof s_who);
@@ -842,10 +1162,13 @@ void lights_apply(int width, int height) {
   for (int k = 0; k < RIDERS; k++) {
     for (int who = 0; who < SOMEONE; who++)
       if (g.cgram[128 + k * 16 + SIGN_A] == k_machine[who].sign[0] && g.cgram[128 + k * 16 + SIGN_B] == k_machine[who].sign[1]) s_who[k] = (u8)who;
+    s_pose[k] = pose_of(&k_machine[s_who[k]], &s_bike[k]);
     if (s_who[k] == KARBUNKLE && s_bike[k].on && s_bike[k].air && g.cgram[128 + k * 16 + SIGN_A] == k_machine[KARBUNKLE].sign[0]) s_jet = k;
   }
-  if (wide_split()) {
-    light_view(width, 0, height / 2);
-    light_view(width, height / 2, height);
-  } else light_view(width, 0, height);
+  const bool split = wide_split();
+  for (int view = 0; view < (split ? 2 : 1); view++) {
+    const int top = view ? height / 2 : 0, bottom = split && !view ? height / 2 : height;
+    if (style == BEACH) sea(width, top, bottom);
+    light_view(width, top, bottom);
+  }
 }

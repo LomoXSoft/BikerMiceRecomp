@@ -2,7 +2,7 @@
 
 Newest first. The version is in `VERSION`.
 
-## Unreleased
+## 0.1.0 - lights that work, a sea that moves
 - Lighting: what shines in the game now lights what is around it. The lanterns on the fortress walls, the torches on
   the beach, the lamps and the glowing edge in the factory, and on every track flames, explosions, the electric blue
   and lightning. The counters and signs of the game stay as they are, and in split screen each view keeps its own
@@ -22,6 +22,15 @@ Newest first. The version is in `VERSION`.
   answers to light with a small glint.
 - Shadows: the grey disc that the game puts under a rider in the air is a soft shadow now, which darkens the ground
   and takes the light that falls on it.
+- The lamp of a bike stays on the lamp in every drawing the game has of it: leaning into a turn, in the air, and
+  reared up on the back wheel. In a wheelie the lamp looks up, so its beam leaves the road, and what stands ahead is
+  lit higher up. Before, the glow stayed where the lamp is while riding straight.
+- A rider that has fallen in the sea shows no headlight until the crane has set it back on the track, and neither
+  does one that a bomb has burnt to a heap. Water that splashes and the dolphins of the beach are not lights.
+- The sea of the beach tracks moves. The game draws it once and it stands still; now its ripples sway, wavelets come
+  and go on the open water, foam runs up the shore and around the rocks that stand in the sea, and by day the sun
+  glints on it. It holds to the track, and it is the water alone: sand, riders and the game's counters stay as they
+  are. Part of Visual overhaul.
 - *Visual overhaul* on the Picture page: one switch for every change to the game's look, the new artwork, the
   lighting and the shadows. Off shows the game as it was. It takes the place of *New artwork*; `new_art` in an older
   `bikermice.ini` is read as `overhaul`. F6 switches it.
