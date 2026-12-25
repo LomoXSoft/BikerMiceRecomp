@@ -86,7 +86,7 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 | Down, up | lean back or forward in a jump; menus |
 | Enter / Right Shift | pause / select |
 | F1, or hold L3 + R3 | settings menu; the game waits behind it, except online |
-| F5 / F7, 0-9 | save / load state, choose slot |
+| F5 / F7, 0-9 | save / load state, choose slot; the settings can give both a key and a controller button of your own. With two players only the settings menu saves and loads |
 | Backspace / Tab | rewind / fast forward (hold) |
 | P, O | pause, advance one frame |
 | F2 / F3 / F4 | widescreen / sprite limit / motion interpolation |

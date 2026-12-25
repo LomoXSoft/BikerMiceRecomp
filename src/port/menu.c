@@ -52,12 +52,14 @@ static const Item k_controls[] = {
   BUTTON(BTN_UP, "Lean forward", "Land sooner after a jump."),
   BUTTON(BTN_START, "Pause", "Also confirms in the game's menus."),
   BUTTON(BTN_SELECT, "Select", "Moves the choice at the title, nothing else."),
+  BUTTON(DO_SAVE, "Save state", "Like F5. Bind the same again to clear it."),
+  BUTTON(DO_LOAD, "Load state", "Like F7. Bind the same again to clear it."),
   OTHER(M_DEFAULTS, K_ACTION, "Restore defaults", "For the keys or buttons listed here."),
 };
 static const Item k_game[] = {
   OTHER(M_CONTINUE, K_ACTION, "Back to the game", "Crank it up and ride."),
-  OTHER(M_SAVE, K_SLOT, "Save state", "Left and right choose the slot."),
-  OTHER(M_LOAD, K_SLOT, "Load state", "Left and right choose the slot."),
+  OTHER(M_SAVE, K_SLOT, "Save state", NULL),
+  OTHER(M_LOAD, K_SLOT, "Load state", NULL),
   SWITCH(M_RUMBLE, rumble, "Vibration", "Off", "On", "Crashes, hits, turbos and rough ground\nshake the controller."),
   SWITCH(M_RESUME, auto_resume, "Continue at next start", "Off", "On", "Saves when you quit and goes on from there."),
   SWITCH(M_HINT, menu_hint, "Hint at the start", "Off", "On", "How to open this menu, for a few seconds."),
@@ -123,6 +125,7 @@ static char s_status[400];
 static bool s_typing;      // the address
 static char s_typed[64];
 static int s_tab, s_sel[TABS];
+static int s_top[TABS];    // the first row in sight, on a page with more rows than room
 static int s_player;       // whose controls the page shows
 static int s_device;       // and which of them: 0, 1 a layout of the keyboard, 2 the buttons of the controllers
 static Uint32 s_wait_until, s_opened, s_moved;
@@ -201,7 +204,7 @@ static void find_device(void) {
 }
 
 static char *binding(int device, int button) {
-  return device == 2 ? s_host.cfg->pad[button] : s_host.cfg->key[device][button];
+  return device == 2 ? s_host.cfg->pad[button] : s_host.cfg->key[button < BTN_COUNT ? device : 0][button];
 }
 
 static const char *button_name(const char *name) {
@@ -216,14 +219,21 @@ static const char *button_name(const char *name) {
   return name;
 }
 
-// The new key or button. Whatever used it before gets the old one in exchange.
+// The new key or button. Whatever used it before gets the old one in exchange. What the
+// program does itself can also go without: the key or button it has takes it away again,
+// it never takes one from the game, and it loses its own to the game without an exchange.
 static void bind_to(const char *name) {
-  int button = selected()->button;
+  int button = selected()->button, first = s_device == 2 ? 2 : 0, last = s_device == 2 ? 2 : 1;
   char old[32], *mine = binding(s_device, button);
   snprintf(old, sizeof old, "%s", mine);
-  for (int d = s_device == 2 ? 2 : 0; d < (s_device == 2 ? 3 : 2); d++)
+  if (button >= BTN_COUNT && !SDL_strcasecmp(old, name)) name = "";
+  for (int d = first; *name && button >= BTN_COUNT && d <= last; d++)
     for (int b = 0; b < BTN_COUNT; b++)
-      if (!SDL_strcasecmp(binding(d, b), name)) snprintf(binding(d, b), 32, "%s", old);
+      if (!SDL_strcasecmp(binding(d, b), name)) { menu_message("The game already uses that one."); return; }
+  for (int d = first; *name && d <= last; d++)
+    for (int b = 0; b < BIND_COUNT; b++)
+      if (!SDL_strcasecmp(binding(d, b), name)) snprintf(binding(d, b), 32, "%s", b < BTN_COUNT ? old : "");
+  s_message[0] = 0;
   snprintf(mine, 32, "%s", name);
   s_waiting = false;
   s_host.apply(M_BIND);
@@ -247,7 +257,10 @@ static void restore_defaults(void) {
   static Config d;
   config_defaults(&d);
   if (s_device == 2) memcpy(s_host.cfg->pad, d.pad, sizeof d.pad);
-  else memcpy(s_host.cfg->key[s_device], d.key[s_device], sizeof d.key[0]);
+  else {
+    memcpy(s_host.cfg->key[s_device], d.key[s_device], BTN_COUNT * sizeof d.key[0][0]);
+    memcpy(s_host.cfg->key[0][BTN_COUNT], d.key[0][BTN_COUNT], (BIND_COUNT - BTN_COUNT) * sizeof d.key[0][0]);
+  }
   // a key of the defaults may have moved to the other player
   if (s_device < 2)
     for (int b = 0; b < BTN_COUNT; b++)
@@ -644,7 +657,7 @@ static const char *value_of(const Item *it, char *buf, size_t n) {
     case K_INT: snprintf(buf, n, it->format, *(const int *)field); return buf;
     case K_ASPECT: return s_host.cfg->aspect;
     case K_LOOK: return g_look_names[s_host.cfg->smooth];
-    case K_SLOT: snprintf(buf, n, "Slot %d%s", *s_host.slot, s_host.slot_used(*s_host.slot) ? "" : ", empty"); return buf;
+    case K_SLOT: snprintf(buf, n, "Slot %d%s", *s_host.slot, s_host.slot_info(*s_host.slot)->used ? "" : ", empty"); return buf;
     case K_PLAYER: return s_player ? "Player 2" : "Player 1";
     case K_DEVICE: {
       int device = s_player ? s_host.cfg->player2_device : s_host.cfg->player1_device;
@@ -779,6 +792,17 @@ static void tabs(void) {
   }
 }
 
+// What is in the slot, so that nobody saves over the wrong one: the picture of that moment.
+static void slot_picture(int y) {
+  const MenuSlot *s = s_host.slot_info(*s_host.slot);
+  int w = s->px ? s->w : SHOT_H * 4 / 3, x = (MENU_W - w) / 2;
+  box(x - 2, y - 2, w + 4, SHOT_H + 4, C_STEEL);
+  box(x - 1, y - 1, w + 2, SHOT_H + 2, C_STEEL_DARK);
+  box(x, y, w, SHOT_H, C_TYRE);
+  if (s->px) for (int j = 0; j < SHOT_H; j++) memcpy(s_px + (y + j) * MENU_W + x, s->px + j * w, w * sizeof *s_px);
+  else text_middle(y + SHOT_H / 2 - 4, s->used ? "No picture" : "Empty", k_dim);
+}
+
 void menu_draw(Uint32 *argb) {
   s_px = argb;
   if (s_waiting && SDL_TICKS_PASSED(SDL_GetTicks(), s_wait_until)) s_waiting = false;
@@ -793,10 +817,22 @@ void menu_draw(Uint32 *argb) {
 
   tabs();
 
-  int n = k_tabs[s_tab].count, h = SDL_min(14, 144 / n);
-  const bool play = k_tabs[s_tab].items == k_play;
+  int n = k_tabs[s_tab].count, h = SDL_clamp(144 / n, 9, 14), room = SDL_min(n, 144 / h), *top = &s_top[s_tab];
+  *top = SDL_clamp(SDL_clamp(*top, s_sel[s_tab] + 2 - room, s_sel[s_tab] - 1), 0, n - room); // a row beyond the chosen one stays in sight
+  const bool play = k_tabs[s_tab].items == k_play, slot = selected()->kind == K_SLOT;
   if (play) { row(selected(), 51, 12); lessons(k_lessons[s_sel[s_tab]]); }
-  else for (int i = 0; i < n; i++) row(&k_tabs[s_tab].items[i], 51 + i * h, h);
+  else if (slot) { // the rows up to those of the slot, and its picture in place of the rest
+    int last = 0;
+    for (int i = 0; i < n; i++) if (k_tabs[s_tab].items[i].kind == K_SLOT) last = i;
+    for (int i = 0; i <= last; i++) row(&k_tabs[s_tab].items[i], 51 + i * h, h);
+    slot_picture(51 + (last + 1) * h + 6);
+  } else {
+    for (int i = 0; i < room; i++) row(&k_tabs[s_tab].items[*top + i], 51 + i * h, h);
+    for (int i = 0; i < 4; i++) { // more rows that way
+      if (*top > 0) box(MENU_W - 10 - i, 50 + i, 1 + 2 * i, 1, C_GOLD);
+      if (*top + room < n) box(MENU_W - 10 - i, 51 + room * h - 3 - i, 1 + 2 * i, 1, C_GOLD);
+    }
+  }
 
   if (k_tabs[s_tab].items == k_online) paragraph(127, s_status, k_plain);
 
@@ -807,6 +843,11 @@ void menu_draw(Uint32 *argb) {
   else if (s_typing) snprintf(help, sizeof help, "%s", s_by_pad ? "Up, down: change   Right: add   Left: delete" : "Type it, or paste it with Ctrl+V.");
   else if (it->kind == K_LOOK) snprintf(help, sizeof help, "%s", k_look_help[s_host.cfg->smooth]);
   else if (it->kind == K_DEVICE) s_host.plays_with(s_player, help, sizeof help);
+  else if (slot) {
+    const MenuSlot *s = s_host.slot_info(*s_host.slot);
+    if (s->used) snprintf(help, sizeof help, "Saved on %s\n%s", s->when, it->id == M_SAVE ? "Saving here replaces it." : "Left and right choose the slot.");
+    else snprintf(help, sizeof help, "This slot is empty.\nLeft and right choose the slot.");
+  }
   else if (it->help) snprintf(help, sizeof help, "%s", it->help);
   char *second = strchr(help, '\n');
   if (second) *second++ = 0;

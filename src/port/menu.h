@@ -6,7 +6,7 @@
 #include "looks.h"
 #include "riff.h"
 
-enum { MENU_W = 256, MENU_H = 224 };
+enum { MENU_W = 256, MENU_H = 224, SHOT_W = 184, SHOT_H = 80 };
 
 typedef enum {
   M_FULLSCREEN, M_WINDOW, M_ASPECT, M_PIXELS, M_LOOK, M_INTEGER, M_VSYNC, M_INTERPOLATE, M_SPRITES, M_ART,
@@ -17,11 +17,18 @@ typedef enum {
   M_LESSON
 } MenuId;
 
+typedef struct { // what a slot of save states holds
+  bool used;
+  char when[32];     // the day and time it was saved
+  int w;             // the picture of that moment is this wide and SHOT_H high
+  const Uint32 *px;  // NULL: saved without one
+} MenuSlot;
+
 typedef struct {
   Config *cfg;
   int *slot;                 // of save states
   void (*apply)(MenuId id);  // a setting has changed, or an action was chosen
-  bool (*slot_used)(int slot);
+  const MenuSlot *(*slot_info)(int slot);
   void (*sound)(Riff id);
   const char *(*controller)(int n);                         // name of the controller plugged in as number n, from 0; NULL: none
   void (*plays_with)(int player, char *text, size_t size);  // what that comes to at the moment, in one line

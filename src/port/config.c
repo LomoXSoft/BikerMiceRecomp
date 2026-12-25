@@ -5,6 +5,7 @@
 #include <string.h>
 
 static const char *const k_btn[BTN_COUNT] = {"b", "y", "select", "start", "up", "down", "left", "right", "a", "x", "l", "r"};
+static const char *const k_do[BIND_COUNT - BTN_COUNT] = {"save_state", "load_state"}; // empty until somebody wants them
 
 typedef struct { const char *name; enum { T_BOOL, T_INT, T_STR } type; size_t ofs, size; int lo, hi; const char *help; } Field;
 #define F(n, t, lo, hi, help) {#n, t, offsetof(Config, n), sizeof(((Config *)0)->n), lo, hi, help}
@@ -83,6 +84,10 @@ static void assign(Config *c, const char *name, const char *value) {
     if (!strncmp(name, "p2.", 3) && !strcmp(name + 3, k_btn[b])) set_str(c->key[1][b], sizeof c->key[1][b], value);
     if (!strncmp(name, "pad.", 4) && !strcmp(name + 4, k_btn[b])) set_str(c->pad[b], sizeof c->pad[b], value);
   }
+  for (int b = BTN_COUNT; b < BIND_COUNT; b++) {
+    if (!strncmp(name, "key.", 4) && !strcmp(name + 4, k_do[b - BTN_COUNT])) set_str(c->key[0][b], sizeof c->key[0][b], value);
+    if (!strncmp(name, "pad.", 4) && !strcmp(name + 4, k_do[b - BTN_COUNT])) set_str(c->pad[b], sizeof c->pad[b], value);
+  }
 }
 
 bool config_load(Config *c, const char *path) {
@@ -104,7 +109,7 @@ bool config_load(Config *c, const char *path) {
     config_defaults(&d);
     for (int b = 0; b < BTN_COUNT; b++) {
       bool free = true;
-      for (int o = 0; o < BTN_COUNT; o++) free &= strcmp(c->key[0][o], d.key[1][b]) != 0;
+      for (int o = 0; o < BIND_COUNT; o++) free &= strcmp(c->key[0][o], d.key[1][b]) != 0;
       if (free) set_str(c->key[1][b], sizeof c->key[1][b], d.key[1][b]);
     }
   }
@@ -125,5 +130,7 @@ bool config_save(const Config *c, const char *path) {
   for (int p = 0; p < 2; p++) for (int b = 0; b < BTN_COUNT; b++) fprintf(f, "p%d.%s = %s\n", p + 1, k_btn[b], c->key[p][b]);
   fprintf(f, "\n# game controllers, SDL button names, the same for all of them\n");
   for (int b = 0; b < BTN_COUNT; b++) fprintf(f, "pad.%s = %s\n", k_btn[b], c->pad[b]);
+  fprintf(f, "\n# a key and a button of your own for the save state of the chosen slot; F5 and F7 do it as well\n");
+  for (int b = BTN_COUNT; b < BIND_COUNT; b++) fprintf(f, "key.%s = %s\npad.%s = %s\n", k_do[b - BTN_COUNT], c->key[0][b], k_do[b - BTN_COUNT], c->pad[b]);
   return fclose(f) == 0;
 }

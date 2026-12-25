@@ -14,6 +14,14 @@ Newest first. The version is in `VERSION`.
 - Controls page of the settings: its first row switches between player 1 and player 2, and each of them chooses the
   keyboard or one of the controllers. "Automatic" is as before: a free controller, and the keyboard. Up to four
   controllers are seen, and any of them works in the menu.
+- Save states: the settings show a picture of the moment a slot was saved, with the day and the time, before you save
+  over it or load it. The number keys that choose a slot say when it was saved too. States saved by older versions
+  have the time, and no picture.
+- Saving and loading a state can have a key and a controller button of your own, on the Controls page. They are empty
+  until you choose them; F5 and F7 work as before. Saving or loading that way says so over the game, which also shows
+  in fullscreen.
+- In a game for two players no key or button saves or loads a state, F5 and F7 included, so that nobody does it by
+  accident. The settings menu still does.
 - The second keyboard layout, for two players on one keyboard, has keys of its own from the start: I, J, K, L and the
   keys around F. It was empty before.
 

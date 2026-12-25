@@ -1,7 +1,9 @@
 #pragma once
 #include <stdbool.h>
 
-enum { BTN_B, BTN_Y, BTN_SELECT, BTN_START, BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_X, BTN_L, BTN_R, BTN_COUNT };
+// The buttons of the game, then what the program does itself at a key or button.
+enum { BTN_B, BTN_Y, BTN_SELECT, BTN_START, BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_X, BTN_L, BTN_R, BTN_COUNT,
+       DO_SAVE = BTN_COUNT, DO_LOAD, BIND_COUNT };
 
 enum { DEVICE_AUTO, DEVICE_KEYBOARD, DEVICE_PAD, MAX_PADS = 4 }; // DEVICE_PAD + n: the controller that was plugged in as number n
 
@@ -14,8 +16,8 @@ typedef struct {
   int smooth;           // LOOK_* in looks.h; the name is from when it was a switch
   int player1_device, player2_device; // DEVICE_*: what each player plays with
   int window_scale, volume, music_volume, net_port, net_delay, display_rate, rewind_seconds, fast_forward;
-  char key[2][BTN_COUNT][32]; // SDL key names; the second layout is for two players on one keyboard
-  char pad[BTN_COUNT][32];    // SDL game controller button names
+  char key[2][BIND_COUNT][32]; // SDL key names; the second layout is for two players on one keyboard. DO_* are in the first only.
+  char pad[BIND_COUNT][32];    // SDL game controller button names
 } Config;
 
 void config_defaults(Config *c);

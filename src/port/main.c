@@ -14,11 +14,11 @@
 #include "net.h"
 #include "rom.h"
 #include "rumble.h"
+#include <sys/stat.h>
+#include <time.h>
 #ifdef _WIN32
 #include <direct.h>
 #define mkdir(path, mode) _mkdir(path)
-#else
-#include <sys/stat.h>
 #endif
 
 enum { OUT_RATE = 48000, REWIND_STEP = 6, MAX_FRAME_AUDIO = 2048 };
@@ -231,7 +231,8 @@ static void push_audio(bool mute) {
 // ---- input ----------------------------------------------------------------------------
 static SDL_Scancode s_key[2][BTN_COUNT];
 enum { PAD_LT = SDL_CONTROLLER_BUTTON_MAX, PAD_RT, PAD_COUNT }; // the triggers count as buttons
-static int s_btn[BTN_COUNT];
+static int s_btn[BIND_COUNT];
+static SDL_Keycode s_do_key[BIND_COUNT]; // of what the program does itself
 static u16 s_ignore[2]; // held since the menu closed: not meant for the game
 static bool s_in_hand[2]; // the player last used the controller, not the keyboard
 
@@ -252,8 +253,11 @@ static void bind_inputs(void) {
       if (s_cfg.key[p][b][0] && k == SDLK_UNKNOWN) SDL_Log("unknown key name: %s", s_cfg.key[p][b]);
       s_key[p][b] = SDL_GetScancodeFromKey(k);
     }
+  }
+  for (int b = 0; b < BIND_COUNT; b++) {
     s_btn[b] = -1;
     for (int i = 0; i < PAD_COUNT; i++) if (!strcmp(s_cfg.pad[b], pad_name(i))) s_btn[b] = i;
+    s_do_key[b] = b >= BTN_COUNT && s_cfg.key[0][b][0] ? SDL_GetKeyFromName(s_cfg.key[0][b]) : SDLK_UNKNOWN;
   }
 }
 
@@ -385,6 +389,60 @@ static bool load_state(const char *slot) {
   return ok;
 }
 
+// A slot has a small picture of its moment next to the state, for the menu.
+static void shot_path(char *out, size_t n, int slot) { snprintf(out, n, "%s%s-%d.bmp", s_dir, s_info->id, slot); }
+static int s_slot_known = -1; // the one whose picture is in memory
+
+static void save_shot(int slot) {
+  static Uint32 px[SHOT_W * SHOT_H];
+  char path[1200];
+  shot_path(path, sizeof path, slot);
+  remove(path);
+  s_slot_known = -1;
+  int sw = SCREEN_W + 2 * g_opt.extra, sh = ppu_height();
+  int w = SDL_clamp((int)lround(sw * pixel_aspect() * SHOT_H / sh), 1, SHOT_W);
+  for (int y = 0; y < SHOT_H; y++)
+    for (int x = 0; x < w; x++) { // the average of what falls into it
+      int x0 = x * sw / w, x1 = SDL_max(x0 + 1, (x + 1) * sw / w), y0 = y * sh / SHOT_H, y1 = SDL_max(y0 + 1, (y + 1) * sh / SHOT_H);
+      unsigned r = 0, g = 0, b = 0, n = (x1 - x0) * (y1 - y0);
+      for (int j = y0; j < y1; j++)
+        for (int i = x0; i < x1; i++) { r += g_fb[j][i] >> 16 & 255; g += g_fb[j][i] >> 8 & 255; b += g_fb[j][i] & 255; }
+      px[y * w + x] = 0xff000000 | r / n << 16 | g / n << 8 | b / n;
+    }
+  SDL_Surface *s = SDL_CreateRGBSurfaceWithFormatFrom(px, w, SHOT_H, 32, w * 4, SDL_PIXELFORMAT_RGB888);
+  if (s) SDL_SaveBMP(s, path);
+  SDL_FreeSurface(s);
+}
+static bool save_slot(int slot) {
+  char name[4] = {(char)('0' + slot), 0};
+  if (!save_state(name)) return false;
+  save_shot(slot);
+  return true;
+}
+static const MenuSlot *slot_info(int slot) {
+  static MenuSlot info;
+  static Uint32 px[SHOT_W * SHOT_H];
+  if (slot == s_slot_known) return &info;
+  char path[1200], name[4] = {(char)('0' + slot), 0};
+  struct stat state, shot;
+  state_path(path, sizeof path, name);
+  info = (MenuSlot){.used = stat(path, &state) == 0};
+  s_slot_known = slot;
+  if (!info.used) return &info;
+  strftime(info.when, sizeof info.when, "%d %b %Y, %H:%M", localtime(&state.st_mtime));
+  shot_path(path, sizeof path, slot);
+  if (stat(path, &shot) || shot.st_mtime + 2 < state.st_mtime) return &info; // none, or of a state that was here before
+  SDL_Surface *file = SDL_LoadBMP(path), *s = file ? SDL_ConvertSurfaceFormat(file, SDL_PIXELFORMAT_ARGB8888, 0) : NULL;
+  if (s && s->h == SHOT_H && s->w > 0 && s->w <= SHOT_W) {
+    for (int y = 0; y < SHOT_H; y++) memcpy(px + y * s->w, (u8 *)s->pixels + y * s->pitch, s->w * sizeof *px);
+    info.w = s->w;
+    info.px = px;
+  }
+  SDL_FreeSurface(s);
+  SDL_FreeSurface(file);
+  return &info;
+}
+
 static u8 *s_ring;
 static int s_ring_len, s_ring_head, s_ring_count, s_ring_tick;
 static void rewind_init(void) {
@@ -406,14 +464,6 @@ static bool rewind_step(void) {
 }
 
 // ---- settings menu --------------------------------------------------------------------------
-
-static bool slot_used(int slot) {
-  char path[1200], name[4] = {(char)('0' + slot), 0};
-  state_path(path, sizeof path, name);
-  FILE *f = fopen(path, "rb");
-  if (f) fclose(f);
-  return f != NULL;
-}
 
 // Shows the current moment with new picture settings while the game stands still.
 static void redraw(void) {
@@ -532,11 +582,16 @@ static void apply(MenuId id) {
     case M_DEVICE: rumble_stop(); deal_devices(); break;
     case M_SAVE: case M_LOAD: {
       char slot[4] = {(char)('0' + s_slot), 0};
-      if (id == M_SAVE) notify(save_state(slot) ? "Saved to slot %d" : "Could not save slot %d", s_slot);
+      bool shown = menu_is_open();
+      if (id == M_SAVE) notify(save_slot(s_slot) ? "Saved to slot %d" : "Could not save slot %d", s_slot);
       else {
         bool ok = load_state(slot);
         notify(ok ? "Loaded slot %d" : "Slot %d is empty or from another version", s_slot);
         if (ok && menu_is_open()) menu_close();
+      }
+      if (!shown) { // by a key or a button: the title of the window is out of sight in fullscreen
+        snprintf(s_note, sizeof s_note, "%s", s_title);
+        s_note_until = SDL_GetTicks() + 1500;
       }
       break;
     }
@@ -553,6 +608,15 @@ static void apply(MenuId id) {
     case M_LEAVE: net_finish(); rumble_stop(); menu_message("Back in your own game."); break;
     default: break; // read where it is needed
   }
+}
+
+// A state is for both players, so with two of them no key or button saves or loads one by
+// accident: that is left to the menu.
+static void shortcut(MenuId id) {
+  enum { SECOND_PLAYER = 0x90 };
+  if (!g.wram[SECOND_PLAYER] && !g.wram[SECOND_PLAYER + 1]) { apply(id); return; }
+  snprintf(s_note, sizeof s_note, "Two players: use the options menu.");
+  s_note_until = SDL_GetTicks() + 2000;
 }
 
 // The buttons that closed the menu are not for the game.
@@ -591,6 +655,9 @@ static void menu_pads(void) {
   else if (!since) since = SDL_max(ticks, 1);
   if (!menu_is_open()) {
     if (since && SDL_TICKS_PASSED(ticks, since + 500)) { menu_open(); since = 0; }
+    else if (!s_net) // these would tear an online session apart
+      for (int b = BTN_COUNT; b < BIND_COUNT; b++)
+        if (s_btn[b] >= 0 && (pressed & held) >> s_btn[b] & 1) shortcut(b == DO_SAVE ? M_SAVE : M_LOAD);
     return;
   }
   for (int b = 0; b < PAD_COUNT; b++) if ((pressed & held) >> b & 1 && menu_pad_button(pad_name(b))) return;
@@ -739,7 +806,7 @@ int main(int argc, char **argv) {
   SDL_SetTextureBlendMode(s_menu_tex, SDL_BLENDMODE_BLEND);
   SDL_SetTextureScaleMode(s_menu_tex, SDL_ScaleModeNearest);
   net_status();
-  menu_init(&(MenuHost){&s_cfg, &s_slot, apply, slot_used, menu_sound, controller_name, plays_with});
+  menu_init(&(MenuHost){&s_cfg, &s_slot, apply, slot_info, menu_sound, controller_name, plays_with});
   if (s_cfg.menu_hint && !test_frames) s_hint_until = SDL_GetTicks() + 7000;
   SDL_AudioSpec want = {.freq = OUT_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 512};
   s_audio = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
@@ -781,9 +848,13 @@ int main(int argc, char **argv) {
         else if (k == SDLK_F6) { s_cfg.new_art = !s_cfg.new_art; apply(M_ART); notify("New artwork %s", s_cfg.new_art ? "on" : "off"); }
         else if (k == SDLK_F8) { s_cfg.smooth = (s_cfg.smooth + 1) % LOOKS; notify("Picture style: %s", g_look_names[s_cfg.smooth]); }
         else if (!solo) {}
-        else if (k == SDLK_F5) apply(M_SAVE);
-        else if (k == SDLK_F7) apply(M_LOAD);
-        else if (k >= SDLK_0 && k <= SDLK_9) { s_slot = k - SDLK_0; notify("State slot %d", s_slot); }
+        else if (k == SDLK_F5 || (k && k == s_do_key[DO_SAVE])) shortcut(M_SAVE);
+        else if (k == SDLK_F7 || (k && k == s_do_key[DO_LOAD])) shortcut(M_LOAD);
+        else if (k >= SDLK_0 && k <= SDLK_9) {
+          s_slot = k - SDLK_0;
+          const MenuSlot *in = slot_info(s_slot);
+          notify("State slot %d, %s%s", s_slot, in->used ? "saved on " : "empty", in->when);
+        }
         else if (k == SDLK_F2) {
           bool wide = g_opt.extra > 0;
           strcpy(s_cfg.aspect, wide ? "4:3" : "16:9");
