@@ -12,6 +12,7 @@ bool wide_split(void);                                  // two views of it, one 
 bool wide_origin(int bg, int line, int *wx, int *wy);   // track position of the left end of a line;
                                                         // false when this line does not show the track
 u16 wide_tile(int bg, int wx, int wy);                  // tilemap entry at a track position (pixels)
+int wide_piece(int wx, int wy);                         // which piece of 32 x 32 the track's BG1 has there
 bool wide_scenery(int bg, int wx, int wy, u16 *entry);  // the same for what is added to empty ground
 int wide_depth_color(void);                             // caves: colour of the depth, or -1
 u16 wide_depth_tile(int wx, int wy);                    // tile that is seen faintly in it

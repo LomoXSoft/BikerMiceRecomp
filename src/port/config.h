@@ -14,6 +14,7 @@ typedef struct {
   bool square_pixels;   // false: 8:7 pixels like on a CRT
   bool integer_scale, fullscreen, vsync, no_sprite_limit, interpolate, auto_resume, menu_hint, menu_sound, rumble;
   bool net_upnp;        // a hosted game asks the router to open its port
+  bool night;           // with the overhaul: the races are held at night
   bool overhaul;        // every change to the game's look: the new artwork, the lights that light
   int smooth;           // LOOK_* in looks.h; the name is from when it was a switch
   int player1_device, player2_device; // DEVICE_*: what each player plays with

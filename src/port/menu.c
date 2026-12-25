@@ -32,6 +32,7 @@ static const Item k_picture[] = {
   SWITCH(M_INTERPOLATE, interpolate, "Smooth motion", "Off", "On", "Extra pictures on displays of 75 Hz and more.\nAdds one frame of delay."),
   SWITCH(M_SPRITES, no_sprite_limit, "Sprite flicker", "As on the console", "Reduced", NULL),
   SWITCH(M_OVERHAUL, overhaul, "Visual overhaul", "Off", "On", "New artwork, working lights and real\nshadows. Off: the game as it was."),
+  SWITCH(M_NIGHT, night, "Time of day", "Day", "Night", "Night: dark tracks, street lamps on,\nand headlights to see by."),
 };
 static const Item k_sound[] = {
   NUMBER(M_VOLUME, volume, "Volume", 0, 100, 5, "%d", NULL),
@@ -141,6 +142,7 @@ static const Item *selected(void) { return &k_tabs[s_tab].items[s_sel[s_tab]]; }
 static bool locked(const Item *it) {
   switch (it->id) {
     case M_WINDOW: return s_host.cfg->fullscreen;
+    case M_NIGHT: return !s_host.cfg->overhaul;
     case M_ASPECT: case M_PIXELS: case M_SPRITES: case M_SAVE: case M_LOAD: case M_RESET:
     case M_HOST: case M_JOIN: case M_ADDRESS: case M_DELAY: case M_UPNP: return s_online != ONLINE_NOT;
     case M_COPY: return s_online != ONLINE_WAITING;
@@ -408,7 +410,7 @@ void menu_input(MenuInput in) {
     case MENU_NEXT_TAB: s_tab = (s_tab + 1) % TABS; break;
     case MENU_BACK: menu_close(); break;
     case MENU_LEFT: case MENU_RIGHT: case MENU_OK:
-      if (locked(it)) menu_message(it->id == M_WINDOW ? "Only for the window." : it->id == M_LEAVE ? "There is none at the moment." : it->id == M_COPY ? "Only while you wait for player 2." : "Not during an online game.");
+      if (locked(it)) menu_message(it->id == M_WINDOW ? "Only for the window." : it->id == M_LEAVE ? "There is none at the moment." : it->id == M_COPY ? "Only while you wait for player 2." : it->id == M_NIGHT ? "Needs Visual overhaul." : "Not during an online game.");
       else if (in == MENU_OK) confirm(it);
       else change(it, in == MENU_LEFT ? -1 : 1, false);
   }

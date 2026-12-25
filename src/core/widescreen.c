@@ -78,6 +78,8 @@ u16 wide_tile(int bg, int wx, int wy) {
   return tile_of_block(bg == 0 ? ram16(0x14000 + cell * 2) : g.wram[0x1cc00 + cell] << 5, wx, wy);
 }
 
+int wide_piece(int wx, int wy) { return ram16(0x14000 + cell_at(wx, wy) * 2); }
+
 bool wide_scenery(int bg, int wx, int wy, u16 *entry) {
   int block;
   if (s_screen == S_ROUND_RESULT || !scenery_block(bg, cell_at(wx, wy), &block)) return false;

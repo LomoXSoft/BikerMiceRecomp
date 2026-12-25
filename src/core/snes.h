@@ -121,6 +121,7 @@ typedef struct {
   bool interpolate;     // keep what ppu_interpolate() needs
   bool new_art;         // backgrounds of this project where the game has none
   bool lights;          // what shines in the game throws light on what is around it
+  bool night;           // with the lights: the races are held at night
   bool no_sprite_limit; // lift the 32 sprites / 34 tiles per line limits
   bool mute_song[256];  // songs left out of the sound output because the host plays a replacement
 } SnesOptions;

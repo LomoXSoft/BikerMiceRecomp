@@ -71,6 +71,8 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
   Every machine has its own headlight, most a brake light, and riders in the air cast a soft shadow
 - *Visual overhaul* in the settings: one switch for the new artwork, the lighting and the shadows, off = the game
   as it was
+- *Time of day* in the settings, with Visual overhaul on: *Night* dims the tracks, lights the city's street lamps
+  and windows, and leaves the headlights to see by. The game has no night of its own; it is off unless you choose it.
 - Picture styles: sharp pixels, smooth, rounded edges, or the glow and lines of a 90s television, flat or curved
 - Motion interpolation for displays of 75 Hz and more
 - Replacement music from your own files

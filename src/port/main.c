@@ -593,9 +593,10 @@ static void apply(MenuId id) {
       if (menu_is_open()) redraw();
       break;
     case M_VSYNC: if (SDL_RenderSetVSync(s_ren, s_cfg.vsync)) notify("V-Sync changes at the next start."); break;
-    case M_SPRITES: case M_OVERHAUL:
+    case M_SPRITES: case M_OVERHAUL: case M_NIGHT:
       g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
       g_opt.new_art = g_opt.lights = s_cfg.overhaul;
+      g_opt.night = s_cfg.overhaul && s_cfg.night;
       if (menu_is_open() && !s_net) redraw();
       break;
     case M_VOLUME: play_riff(RIFF_PICK, s_cfg.volume); break; // to hear how loud it is
@@ -821,6 +822,7 @@ int main(int argc, char **argv) {
   apply_aspect();
   g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
   g_opt.new_art = g_opt.lights = s_cfg.overhaul;
+  g_opt.night = s_cfg.overhaul && s_cfg.night;
 
   s_win = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 768, 672,
                            SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (s_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));

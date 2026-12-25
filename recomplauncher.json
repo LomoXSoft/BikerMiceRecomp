@@ -69,6 +69,15 @@
       "defaults": { "overhaul": "1" }
     },
     {
+      "id": "night", "group": "Picture", "label": "Time of day",
+      "help": "Night: the tracks are dark, the street lamps of the city are on, and the headlights are what one sees by. Needs Visual overhaul.",
+      "choices": [
+        { "label": "Day", "set": { "night": "0" } },
+        { "label": "Night", "set": { "night": "1" } }
+      ],
+      "defaults": { "night": "0" }
+    },
+    {
       "id": "interpolate", "group": "Picture", "label": "Smooth motion",
       "help": "Draws extra pictures between frames on displays of 75 Hz and more. Adds one frame of delay.",
       "choices": [

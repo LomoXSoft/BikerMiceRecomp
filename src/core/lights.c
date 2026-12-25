@@ -5,6 +5,9 @@
 // Their light lies on the ground and stops at walls: the game's own map of the track says
 // where those are.
 //
+// And there is a night. Then the track is dark, what shines stays bright, and the lights are
+// what one sees by. The street lamps of the city, off by day, are on.
+//
 // Nothing of this reaches the game. It is a step after the PPU, on the picture alone.
 #include <math.h>
 #include <string.h>
@@ -15,12 +18,23 @@ u16 g_light_tag[MAX_H][MAX_W];
 
 enum { CELL = 4, CW = MAX_W / CELL + 1, CH = MAX_H / CELL + 1 }; // the light is kept in cells of 4 x 4 pixels
 enum { NEAR = 1, FAR = 5 };          // how far it spreads, in cells: a halo around the lamp, and the room it lights
-enum { LAYER_PANEL = 2, COURSE = 0xa0, PER_STYLE = 6, STYLES = 5 };
+enum { LAYER_OVER = 0, LAYER_PANEL = 2, COURSE = 0xa0, PER_STYLE = 6, STYLES = 5 };
 static const float k_near = 3.0f, k_far = 10.0f; // how much of each
 static const float k_lit = 1.0f;     // how much a surface answers to the light
 static const float k_haze = 0.25f;   // and how much of it hangs in the air
 static const float k_self = 0.35f;   // on what shines itself, so that a flame keeps its drawing
 static const float k_knee = 0.5f;    // tames a large explosion
+// At night: what is left of the day's light, and how much more a surface answers to a lamp.
+static const float k_night[3] = {0.30f, 0.36f, 0.56f}, k_night_lit = 1.25f;
+static const float k_night_riders[3] = {0.46f, 0.50f, 0.66f}; // who races stays easier to see than the ground
+static const float k_night_beam = 1.8f; // a headlight is worth more in the dark
+// A street lamp is a piece of the track's background. Where its lamp sits in the piece, how
+// far above the ground it hangs, and what it throws down: a pool as wide and as high as this,
+// flattened as the picture flattens the ground.
+enum { GAME = 0x3a, RACING = 6, PIECE = 32, LAMPS = 24, POOL_WIDE = 76, POOL_HIGH = 38, HEAD = 11 };
+typedef struct { u16 piece; u8 x, y, drop; } Post;
+static const Post k_post[] = {{0x3960, 8, 28, 77}, {0}, {0}, {0}, {0}}; // by style: the city has them
+static const float k_lamp[3] = {1.0f, 0.80f, 0.48f}, k_pool = 0.85f, k_head = 1.6f;
 
 // What shines, as places in the palette. The tracks come in five styles, six tracks each, that
 // share their graphics; the colours differ from track to track, the places do not.
@@ -32,6 +46,22 @@ static const Shine k_style[STYLES][8] = {
   {{0, 0}},                                   // desert
   {{105, 16}, {73, 3}},                       // factory: the lamps of the towers, the glowing edge of the track
 };
+// At night more is on: the windows of the city, which are the last colour of three of its
+// palettes, and the torches at the door of the hut on the beach.
+// The planks of the beach have the colours of those torches, so there it is by the piece of the track.
+static const Shine k_dusk[STYLES][4] = {{{63, 5}, {79, 5}, {95, 5}}, {{106, 16}, {107, 16}}, {{0, 0}}, {{0, 0}}, {{0, 0}}};
+static const u16 k_dusk_piece[STYLES][4] = {{0}, {0x3ae0, 0x3b40, 0x3b60}, {0}, {0}, {0}};
+enum { CITY = 0 };
+// The doors of the city have the colour of its windows, and stay dark. Their places: the piece
+// of the track, and a bit for each 4 by 4 pixels of it, row by row.
+typedef struct { u16 piece; u64 where; } Door;
+static const Door k_door[] = {
+  {0x20c0, 0x1400000000000000ull}, {0x2120, 0xc0c0c0c0c0c0c0c0ull}, {0x2140, 0x0f1f1f1f1f1f1f1full},
+  {0x2720, 0x1f1f1f1f1f1f1c00ull}, {0x27a0, 0x00000000030f1f1full}, {0x28a0, 0x2000000000000000ull},
+  {0x2920, 0xc0e0e0e0e0e0e0e0ull}, {0x2940, 0x0303030303030303ull}, {0x2f40, 0xf8f8f8f8f8f83800ull},
+  {0x2fc0, 0x00000080f0f8f8f8ull},
+};
+static const float k_pane[3] = {1.0f, 0.80f, 0.42f}, k_pane_gain = 1.4f, k_night_glow = 2.0f;
 // Sprites, on every track: fire and explosions, the electric blue, and the row that flickers for lightning.
 static const u8 k_sprites[] = {232, 233, 234, 236, 237, 238, 239, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250};
 
@@ -105,6 +135,7 @@ static int s_low, s_high = -1;   // the levels of this track
 typedef struct { float x, y, h; } Spot; // the ground a cell of the picture shows; h NOWHERE: none
 static Spot s_spot[CH][CW];
 static u8 s_solved[CH][CW];
+static u8 s_hidden[CH][CW]; // the ground this cell shows lies behind scenery, or it shows none
 
 static float s_weight[LIGHT_LAYERS][256];
 #define LAYER(tag) ((tag) >> 8 & 7)
@@ -112,15 +143,37 @@ static float s_weight[LIGHT_LAYERS][256];
 static int s_style = -1;
 static float s_linear[256];
 static float s_light[3][CH][CW], s_wide[3][CH][CW];
+static float s_dusk[256]; // what the upper layer of the track adds at night
+static float s_air[3][CH][CW]; // the light without the beams, for what stands in front of the ground
+static bool s_night;
 
 static void set_style(int style) {
   memset(s_weight, 0, sizeof s_weight);
   if (style >= 0 && style < STYLES)
     for (int i = 0; i < 8 && k_style[style][i].weight; i++) s_weight[0][k_style[style][i].index] = k_style[style][i].weight / 16.0f;
   for (unsigned i = 0; i < sizeof k_sprites; i++) s_weight[LIGHT_OBJ][k_sprites[i]] = 1;
+  memset(s_dusk, 0, sizeof s_dusk);
+  if (style >= 0 && style < STYLES)
+    for (int i = 0; i < 4 && k_dusk[style][i].weight; i++) s_dusk[k_dusk[style][i].index] = k_dusk[style][i].weight / 16.0f;
   if (!s_linear[255]) for (int i = 0; i < 256; i++) s_linear[i] = (i / 255.0f) * (i / 255.0f);
   s_style = style;
 }
+
+// What a pixel of the picture adds at night; it shows the place wx, wy of the track's drawing.
+static float dusk(u16 tag, int wx, int wy) {
+  if (LAYER(tag) != LAYER_OVER) return 0;
+  float k = s_dusk[tag & 0xff];
+  if (k == 0) return 0;
+  const u16 *only = k_dusk_piece[s_style];
+  if (!only[0] && s_style != CITY) return k;
+  const int piece = wide_piece(wx, wy);
+  if (only[0] && piece != only[0] && piece != only[1] && piece != only[2] && piece != only[3]) return 0;
+  if (s_style == CITY)
+    for (unsigned i = 0; i < sizeof k_door / sizeof *k_door; i++)
+      if (piece == k_door[i].piece && (k_door[i].where >> ((wy >> 2 & 7) * 8 + (wx >> 2 & 7)) & 1)) return 0;
+  return k;
+}
+#define ROOMS (s_style == CITY) // what is on at night there are windows, which show a lit room
 
 // Three passes of a running mean come close to a bell curve. Along x, then along y.
 static void blur(float a[CH][CW], int w, int h, int r) {
@@ -199,6 +252,14 @@ static bool ground(float x, float y, float *h) {
   }
   *h = level + rise;
   return true;
+}
+
+// Ground that scenery stands in front of. The game draws a rider there behind the upper layer of
+// the track: kind 7, and the rough ground that has no level.
+static bool behind(float x, float y) {
+  if (x < 0 || y < 0 || (int)x >> 4 >= GRID || (int)y >> 4 >= GRID) return false;
+  int what = s_map[((int)y >> 4) * GRID + ((int)x >> 4)];
+  return (what & 15) == 7 || (what >> 4 == NO_LEVEL && (what & 15));
 }
 
 // The ground a cell of the picture shows. A point of the picture is a line through the track,
@@ -319,7 +380,7 @@ static void stand(int width, int top, int bottom, Stand at[RIDERS]) {
 static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
   bool any = false;
   const int mid = (top + bottom) / 2;
-  for (int cy = 0; cy < h; cy++) memset(s_solved[cy], 0, w);
+  for (int cy = 0; cy < h; cy++) memset(s_solved[cy], 0, w), memset(s_hidden[cy], 0, w);
   for (int k = 0; k < RIDERS; k++) {
     const Bike *now = &s_bike[k];
     const Machine *m = &k_machine[s_who[k]];
@@ -361,6 +422,7 @@ static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
           if (d < 1) glow += 0.6f * (1 - d) * (1 - d);
         }
         const Spot *s = road ? spot(cx, cy, px + ox, py + oy) : NULL;
+        if (s && (s->h == NOWHERE || behind(s->x, s->y))) s_hidden[cy][cx] = 1; // no ground of its own to light
         if (s && s->h != NOWHERE) {
           float tx = s->x - at[k].wx, ty = s->y - at[k].wy, drop = base - s->h;
           float along = tx * now->hx + ty * now->hy, across = tx * now->hy - ty * now->hx;
@@ -388,13 +450,45 @@ static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
           float gu = (px - (float)s_jet_x / s_jet_pixels) / JET_WIDE, gv = (py - (float)s_jet_y / s_jet_pixels) / JET_HIGH, d = sqrtf(gu * gu + gv * gv);
           if (d < 1) jet = (1 - d) * (1 - d) * (s_jet_pixels < JET_PIXELS ? (float)s_jet_pixels / JET_PIXELS : 1);
         }
-        lamp = (lamp + glow) * m->power;
+        lamp = (lamp + glow) * m->power * (s_night ? k_night_beam : 1);
         if (lamp <= 0 && brake <= 0 && jet <= 0) continue;
         for (int c = 0; c < 3; c++) s_light[c][cy][cx] += lamp * m->colour[c] + brake * k_brake[c] + jet * k_jet[c];
         any = true;
       }
   }
   return any;
+}
+
+// The street lamps of a view, on at night: a glow at the lamp, and a pool of light under it.
+// They are found on the track, not in the picture, so that a pool is there before its lamp
+// has come into view.
+static void street_lamps(int width, int top, int bottom, int w, int h) {
+  const int mid = (top + bottom) / 2;
+  const Post *post = &k_post[s_style];
+  if (!post->piece || !s_known[mid]) return;
+  const int ox = s_ox[mid] - g_opt.extra, oy = s_oy[mid] - mid; // of the picture's corner on the track
+  int n = 0;
+  for (int wy = (oy + top - post->drop - POOL_HIGH - PIECE) & ~(PIECE - 1); wy < oy + bottom + POOL_HIGH && n < LAMPS; wy += PIECE)
+    for (int wx = (ox - POOL_WIDE - PIECE) & ~(PIECE - 1); wx < ox + width + POOL_WIDE && n < LAMPS; wx += PIECE) {
+      if (wide_piece(wx, wy) != post->piece) continue;
+      n++;
+      const float lx = (float)(wx + post->x - ox), ly = (float)(wy + post->y - oy), py = ly + post->drop;
+      int x0 = (int)(lx - POOL_WIDE) / CELL - 1, x1 = (int)(lx + POOL_WIDE) / CELL + 2;
+      int y0 = (int)(ly - HEAD - top) / CELL - 1, y1 = (int)(py + POOL_HIGH - top) / CELL + 2;
+      if (x0 < 0) x0 = 0;
+      if (y0 < 0) y0 = 0;
+      if (x1 > w) x1 = w;
+      if (y1 > h) y1 = h;
+      for (int cy = y0; cy < y1; cy++)
+        for (int cx = x0; cx < x1; cx++) {
+          float x = cx * CELL + CELL / 2 - lx, y = top + cy * CELL + CELL / 2, light = 0;
+          float d = sqrtf(x * x + (y - ly) * (y - ly)) / HEAD;
+          if (d < 1) light = k_head * (1 - d) * (1 - d);
+          d = sqrtf(x * x / (POOL_WIDE * POOL_WIDE) + (y - py) * (y - py) / (POOL_HIGH * POOL_HIGH));
+          if (d < 1) light += k_pool * (1 - d) * (1 - d) * (3 - 2 * (1 - d));
+          if (light > 0) for (int c = 0; c < 3; c++) s_light[c][cy][cx] += light * k_lamp[c];
+        }
+    }
 }
 
 // One view: the whole picture, or one half of the split screen, whose lights stay in their half.
@@ -405,6 +499,7 @@ static void light_view(int width, int top, int bottom) {
   s_jet_pixels = s_jet_x = s_jet_y = 0;
   Stand at[RIDERS];
   stand(width, top, bottom, at);
+  const int ox = s_ox[(top + bottom) / 2] - g_opt.extra, oy = s_oy[(top + bottom) / 2] - (top + bottom) / 2; // of the picture's corner on the track
   for (int c = 0; c < 3; c++) for (int y = 0; y < h; y++) memset(s_light[c][y], 0, w * sizeof(float));
   for (int y = 0; y < h; y++) memset(s_dark[y], 0, w * sizeof(float));
   for (int y = top; y < bottom; y++) {
@@ -418,7 +513,13 @@ static void light_view(int width, int top, int bottom) {
         shaded = true;
       }
       if (tag[x] == jet && y > at[s_jet].y - JET_BELOW) { s_jet_pixels++; s_jet_x += x; s_jet_y += y; }
-      float k = WEIGHT(tag[x]);
+      float k = WEIGHT(tag[x]), more = s_night ? dusk(tag[x], x + ox, y + oy) : 0;
+      if (more > 0 && ROOMS) { // a lit room, whatever the glass looks like by day
+        for (int c = 0; c < 3; c++) s_light[c][cy][cx] += more / (CELL * CELL) * k_pane[c] * k_pane[c];
+        any = true;
+        continue;
+      }
+      k += more;
       if (k == 0) continue;
       k /= CELL * CELL;
       s_light[0][cy][cx] += k * s_linear[px[x] >> 16 & 255];
@@ -432,9 +533,11 @@ static void light_view(int width, int top, int bottom) {
     blur(s_light[c], w, h, NEAR);
     blur(s_wide[c], w, h, FAR);
     for (int y = 0; y < h; y++)
-      for (int x = 0; x < w; x++) s_light[c][y][x] = k_near * s_light[c][y][x] + k_far * s_wide[c][y][x];
+      for (int x = 0; x < w; x++) s_light[c][y][x] = (k_near * s_light[c][y][x] + k_far * s_wide[c][y][x]) * (s_night ? k_night_glow : 1);
   }
-  if (!beams(top, bottom, w, h, at) && !any && !shaded) return; // beams have their shape already
+  if (s_night) street_lamps(width, top, bottom, w, h);
+  for (int c = 0; c < 3; c++) for (int y = 0; y < h; y++) memcpy(s_air[c][y], s_light[c][y], w * sizeof(float));
+  if (!beams(top, bottom, w, h, at) && !any && !shaded && !s_night) return; // beams have their shape already
 
   // Back to pixels, smoothly: every pixel lies between the centres of four cells.
   int x0[MAX_W];
@@ -455,29 +558,37 @@ static void light_view(int width, int top, int bottom) {
     const u16 *tag = g_light_tag[y];
     u32 *px = g_fb[y];
     for (int x = 0; x < width; x++) {
-      if (tag[x] & LIGHT_FRONT) continue; // nothing there, or scenery in front of the track, which no light on it reaches
+      // nothing there, or scenery in front of the track, which no light on the ground reaches
+      const bool front = tag[x] & LIGHT_FRONT;
+      if (front && (!s_night || tag[x] == LIGHT_NONE)) continue;
       if (LAYER(tag[x]) == LAYER_PANEL || LAYER(tag[x]) == LIGHT_PANEL) continue; // the counters are not in the scene
       int xa = x0[x], xb = w > 1 ? xa + 1 : xa;
+      // the upper layer of the track, over ground that lies behind it: a wall the riders pass behind
+      const bool cover = front || (LAYER(tag[x]) == LAYER_OVER && s_hidden[(y - top) / CELL][x / CELL]);
       float l[3], most = 0, dark = 0;
-      if (shaded && LAYER(tag[x]) != LIGHT_OBJ) { // on the ground, not on who rides over it
+      if (shaded && !front && LAYER(tag[x]) != LIGHT_OBJ) { // on the ground, not on who rides over it
         float up = s_dark[y0][xa] + (s_dark[y0][xb] - s_dark[y0][xa]) * fx[x];
         float down = s_dark[y1][xa] + (s_dark[y1][xb] - s_dark[y1][xa]) * fx[x];
         dark = (up + (down - up) * fy) * 1.25f; // a soft edge: the cells have blunted its middle
         if (dark > 1) dark = 1;
       }
       for (int c = 0; c < 3; c++) {
-        float up = s_light[c][y0][xa] + (s_light[c][y0][xb] - s_light[c][y0][xa]) * fx[x];
-        float down = s_light[c][y1][xa] + (s_light[c][y1][xb] - s_light[c][y1][xa]) * fx[x];
+        const float (*from)[CW] = cover ? s_air[c] : s_light[c];
+        float up = from[y0][xa] + (from[y0][xb] - from[y0][xa]) * fx[x];
+        float down = from[y1][xa] + (from[y1][xb] - from[y1][xa]) * fx[x];
         l[c] = up + (down - up) * fy;
         if (l[c] > most) most = l[c];
       }
-      if (most < 0.004f && dark < 0.004f) continue;
+      if (most < 0.004f && dark < 0.004f && !s_night) continue;
+      const bool lamp = s_night && dusk(tag[x], x + ox, y + oy) > 0, room = lamp && ROOMS;
+      const bool shines = WEIGHT(tag[x]) > 0 || lamp;
       float gain = 1 / (1 + k_knee * most);
-      if (WEIGHT(tag[x]) > 0) gain *= k_self;
+      if (shines) gain *= k_self;
       u32 out = 0;
       for (int c = 0; c < 3; c++) {
         float v0 = (float)(px[x] >> (16 - 8 * c) & 255) * (1 - k_shadow * dark), lit = l[c] * gain;
-        int v = (int)(v0 + v0 * lit * k_lit + lit * k_haze * 255 + 0.5f);
+        if (room) v0 = (float)((px[x] >> 16 & 255) + (px[x] >> 8 & 255) + (px[x] & 255)) / 3 * k_pane[c] * k_pane_gain;
+        int v = (int)(s_night ? v0 * ((shines ? 1 : LAYER(tag[x]) == LIGHT_OBJ ? k_night_riders[c] : k_night[c]) + lit * k_night_lit) + lit * k_haze * 255 + 0.5f : v0 + v0 * lit * k_lit + lit * k_haze * 255 + 0.5f);
         out |= (u32)(v > 255 ? 255 : v) << (16 - 8 * c);
       }
       px[x] = out;
@@ -492,6 +603,7 @@ void lights_apply(int width, int height) {
   }
   int style = (g.wram[COURSE] | g.wram[COURSE + 1] << 8) / PER_STYLE;
   survey();
+  s_night = g_opt.night && g.wram[GAME] == RACING && style < STYLES; // not behind the letters of the title
   if (style != s_style) set_style(style);
   // Who rides in which place: rider k has the sprite palette k. A hit changes the colours for
   // a moment; the rider stays who it was.

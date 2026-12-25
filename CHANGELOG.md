@@ -11,13 +11,17 @@ Newest first. The version is in `VERSION`.
   one big lamp with blue glass, Modo's white one far out on the fork, Vinnie's long narrow beam, Grease Pit's small
   orange lamp, the wide light of the two round yellow globes on Karbunkle's walker, and the two red lamps on the
   front of Limburger's tub. The light lies on the ground of the track: it climbs ramps, stops at walls and ledges,
-  and leaves buildings alone. Those with a rear light show red behind them when they slow down hard. The jet
+  leaves buildings alone, and goes behind the walls and fences that the riders go behind. Those with a rear light show red behind them when they slow down hard. The jet
   under Karbunkle's walker glows between its legs while he is in the air.
 - Shadows: the grey disc that the game puts under a rider in the air is a soft shadow now, which darkens the ground
   and takes the light that falls on it.
 - *Visual overhaul* on the Picture page: one switch for every change to the game's look, the new artwork, the
   lighting and the shadows. Off shows the game as it was. It takes the place of *New artwork*; `new_art` in an older
   `bikermice.ini` is read as `overhaul`. F6 switches it.
+- *Time of day* on the Picture page, with Visual overhaul: *Night* holds the races in the dark. The tracks are
+  dimmed, what shines stays bright and lights more around it, the street lamps and the windows of the city are
+  lit, the torches at the door of the beach hut burn, and the headlights are what one sees by.
+  The game itself has no night; this is new, and off unless you choose it.
 - Online: while you host, the program asks your router to let players from the internet in (UPnP), and gives the port
   back when the session ends. The page then shows the address the internet sees. It says so when the router does not
   answer, refuses, or sits behind another router or an address shared by the provider. *Router port: By hand* turns
