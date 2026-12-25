@@ -1,4 +1,4 @@
-// What a race feels like in the hands: crashes, hits, landings and turbos.
+// What a race feels like in the hands: crashes, hits, landings, turbos and rough ground.
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>

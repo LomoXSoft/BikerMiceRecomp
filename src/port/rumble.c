@@ -7,8 +7,9 @@ enum { SCREEN = 0x3a, STEP = 0x80, SECOND_PLAYER = 0x90, RACE = 6, GO = 8 }; // 
 enum { GROUND = 1, AIR = 2, SPIN = 4, THROWN = 6, BLOWN_UP = 9 }; // what a rider does; 5, 7 and 8 are other hits
 enum { BUMP = 2, MUTATED = 0x24 }; // who or what touches: another rider, on and off while they rub; Karbunkle's beam
 enum { QUAKE = 3 };  // the item
+enum { ROUGH = 4 };  // how far the game lifts a bike that rattles over rough ground; 1 is the engine
 
-typedef struct { int act, touch, fall, speed, attacks, item; } Rider;
+typedef struct { int act, touch, fall, speed, attacks, item, lift; } Rider;
 
 static Rider s_before[RIDERS];
 static bool s_known;
@@ -21,7 +22,7 @@ static int word(const uint8_t *p) { return (int16_t)(p[0] | p[1] << 8); }
 
 static Rider look(const uint8_t *wram, int k) {
   const uint8_t *body = wram + BODY + k * RECORD, *bike = wram + BIKE + k * RECORD;
-  return (Rider){.act = word(body + 0x24), .touch = word(body + 0x44), .fall = -(word(body + 0x20) * 256 + body[0x1f]),
+  return (Rider){.act = word(body + 0x24), .touch = word(body + 0x44), .lift = word(body + 0x4e), .fall = -(word(body + 0x20) * 256 + body[0x1f]),
                  .speed = word(bike + 0x10), .attacks = word(bike + 0x46), .item = word(bike + 0x4e)};
 }
 
@@ -63,6 +64,8 @@ static void feel(int p, const Rider *was, const Rider *is, Rumble *out) {
   }
   if (is->touch == MUTATED && was->touch != MUTATED) shake(p, out, 85, 80, 500); // the only hit that lets them ride on
   if (is->act == GROUND && was->act == GROUND) {
+    // rough ground: a knock each time the game throws the bike up, harder the faster it goes
+    if (is->lift == ROUGH && was->lift != ROUGH && is->speed > 200) shake(p, out, 18 + limit(is->speed / 100, 26), 25, 70);
     int gain = is->speed - was->speed;
     if (was->speed > 300 && is->speed < -50) shake(p, out, 40 + limit(was->speed / 40, 60), 30 + limit(was->speed / 60, 40), 260); // a wall
     else if (gain < -350) shake(p, out, 40, 35, 180);        // along a wall, or into something slow
