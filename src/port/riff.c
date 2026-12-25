@@ -8,8 +8,9 @@ static const Strum k_open[] = {{0, .085f, 0, .93f}, {.095f, .085f, 0, .93f}, {.1
                                {.415f, .12f, 5, .999f}, {.545f, .95f, 7, .9995f}};
 static const Strum k_move[] = {{0, .07f, 0, .90f}};
 static const Strum k_pick[] = {{0, .26f, 7, .998f}};
-static const struct { const Strum *strums; int count; float seconds, level; } k_riffs[RIFF_COUNT] = {
-  {k_open, 6, 1.5f, .30f}, {k_move, 1, .08f, .14f}, {k_pick, 1, .3f, .24f}};
+// sinks: seconds until most of the loudness is gone, so that quick repeats stand apart; 0 = it does not
+static const struct { const Strum *strums; int count; float seconds, level, sinks; } k_riffs[RIFF_COUNT] = {
+  {k_open, 6, 1.5f, .30f, 0}, {k_move, 1, .08f, .14f, 0}, {k_pick, 1, .3f, .28f, .07f}};
 
 // A plucked string: a burst of noise that goes round a loop as long as the wave and gets duller.
 static void pluck(float *out, int n, int rate, double freq, float damp, unsigned seed) {
@@ -52,6 +53,7 @@ static int16_t *play(Riff id, int rate, int *frames) {
     a += (v - low - a) * cut;
     b += (a - b) * cut;
     float fade = fminf(1, (n - i) / (.35f * k_riffs[id].seconds * rate));
+    if (k_riffs[id].sinks) fade *= .3f + .7f * expf(-i / (k_riffs[id].sinks * rate));
     float s = b * k_riffs[id].level * fade;
     out[i * 2] = out[i * 2 + 1] = (int16_t)(32767 * fmaxf(-1, fminf(1, s)));
   }

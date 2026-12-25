@@ -79,8 +79,12 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 
 | Key | |
 |---|---|
-| Arrows, Z X A S, Q W | D-pad, B A Y X, L R |
-| Enter / Right Shift | Start / Select |
+| Z / S | speed up / brake |
+| Left, right | steer |
+| A / X | attack / use item |
+| Q / W | power slide or ram, left / right |
+| Down, up | lean back or forward in a jump; menus |
+| Enter / Right Shift | pause / select |
 | F1, or hold L3 + R3 | settings menu; the game waits behind it, except online |
 | F5 / F7, 0-9 | save / load state, choose slot |
 | Backspace / Tab | rewind / fast forward (hold) |

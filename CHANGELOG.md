@@ -9,6 +9,9 @@ Newest first. The version is in `VERSION`.
 - When a player leaves, the other one is told at once. A host with another version, with the other region's game or
   already playing says so instead of staying silent. Both players need this version.
 - The menu shows the names of its pages with more room, four at a time. Moving arrows show where there are more.
+- The Controls page says what each button does in a race instead of its name on the console, with a line of explanation.
+- Quick presses in the menu each have their own sound, and leaving the Sound page is no longer silent.
+- The controller shakes at the first impact of a landing too, not only when the bike comes down again after the bounce.
 - The credits after the last round of Hard fill the screen in the wide formats.
 
 ## 0.0.4 - options, how to play and vibration

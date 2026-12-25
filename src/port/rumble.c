@@ -36,6 +36,17 @@ static void shake(int p, Rumble *out, int low, int high, int ms) {
 
 static int limit(int v, int hi) { return v < hi ? v : hi; }
 
+// The higher the jump, the harder. 256 is one pixel per frame.
+static void land(int p, Rumble *out, int fall) {
+  if (fall > 256) shake(p, out, limit(fall * 18 / 256, 80), limit(fall * 8 / 256, 40), 160);
+}
+
+// After a high jump the bike hits the ground and bounces, all in the air for the game: from
+// one frame to the next it rises again, with one of a few round speeds.
+static bool bounces(const Rider *was, const Rider *is) {
+  return was->act == AIR && is->act == AIR && was->fall > 0 && is->fall < 0 && is->fall % 256 == 0;
+}
+
 static void feel(int p, const Rider *was, const Rider *is, Rumble *out) {
   s_calm[p]++;
   if (is->act != was->act) {
@@ -43,11 +54,9 @@ static void feel(int p, const Rider *was, const Rider *is, Rumble *out) {
     else if (is->act == THROWN) shake(p, out, 85, 70, 400);
     else if (is->act == SPIN) shake(p, out, 55, 40, 400);
     else if (is->act > SPIN) shake(p, out, 90, 75, 500);
-    else if (is->act == GROUND && was->act == AIR) { // the higher the jump, the harder
-      int hard = is->fall > was->fall ? is->fall : was->fall; // 256 is one pixel per frame
-      if (hard > 256) shake(p, out, limit(hard * 18 / 256, 80), limit(hard * 8 / 256, 40), 160);
-    }
+    else if (is->act == GROUND && was->act == AIR) land(p, out, is->fall > was->fall ? is->fall : was->fall);
   }
+  if (bounces(was, is)) land(p, out, was->fall);
   if (is->touch == BUMP) {
     if (s_calm[p] > 15) shake(p, out, 35, 45, 130);
     s_calm[p] = 0;

@@ -19,7 +19,7 @@ typedef struct {
 #define SWITCH(id, field, label, off, on, help) {id, K_BOOL, label, help, offsetof(Config, field), off, on, 0, 0, 0, NULL, 0}
 #define NUMBER(id, field, label, lo, hi, step, format, help) {id, K_INT, label, help, offsetof(Config, field), NULL, NULL, lo, hi, step, format, 0}
 #define OTHER(id, kind, label, help) {id, kind, label, help, 0, NULL, NULL, 0, 0, 0, NULL, 0}
-#define BUTTON(b, label) {M_BIND, K_BIND, label, NULL, 0, NULL, NULL, 0, 0, 0, NULL, b}
+#define BUTTON(b, label, help) {M_BIND, K_BIND, label, help, 0, NULL, NULL, 0, 0, 0, NULL, b}
 
 static const Item k_picture[] = {
   SWITCH(M_FULLSCREEN, fullscreen, "Display", "Window", "Fullscreen", NULL),
@@ -40,9 +40,17 @@ static const Item k_sound[] = {
 };
 static const Item k_controls[] = {
   OTHER(M_DEVICE, K_DEVICE, "Device", "Both controllers use the same buttons."),
-  BUTTON(BTN_UP, "Up"), BUTTON(BTN_DOWN, "Down"), BUTTON(BTN_LEFT, "Left"), BUTTON(BTN_RIGHT, "Right"),
-  BUTTON(BTN_B, "Button B"), BUTTON(BTN_A, "Button A"), BUTTON(BTN_Y, "Button Y"), BUTTON(BTN_X, "Button X"), BUTTON(BTN_L, "Button L"), BUTTON(BTN_R, "Button R"),
-  BUTTON(BTN_START, "Start"), BUTTON(BTN_SELECT, "Select"),
+  BUTTON(BTN_B, "Speed up", "Also confirms in the game's menus."),
+  BUTTON(BTN_X, "Brake", NULL),
+  BUTTON(BTN_LEFT, "Steer left", NULL), BUTTON(BTN_RIGHT, "Steer right", NULL),
+  BUTTON(BTN_Y, "Attack", "Vinnie jumps with it. Also leaves the shop."),
+  BUTTON(BTN_A, "Use item", "Stops the item box, then uses what it shows."),
+  BUTTON(BTN_L, "Power slide left", "Hold it in a bend, or tap it to ram a rider."),
+  BUTTON(BTN_R, "Power slide right", "Hold it in a bend, or tap it to ram a rider."),
+  BUTTON(BTN_DOWN, "Lean back", "Jump further. With speed up: a wheelie."),
+  BUTTON(BTN_UP, "Lean forward", "Land sooner after a jump."),
+  BUTTON(BTN_START, "Pause", "Also confirms in the game's menus."),
+  BUTTON(BTN_SELECT, "Select", "Moves the choice at the title, nothing else."),
   OTHER(M_DEFAULTS, K_ACTION, "Restore defaults", "For the device chosen above."),
 };
 static const Item k_game[] = {
@@ -70,13 +78,13 @@ static const Item k_play[] = {
 };
 typedef struct { const char *what, *how; int buttons; char join; int b[2]; } Lesson;
 static const Lesson k_lessons[sizeof k_play / sizeof *k_play][7] = {
-  {{"Throttle", NULL, 1, 0, {BTN_B}},
+  {{"Speed up", NULL, 1, 0, {BTN_B}},
    {"Brake", NULL, 1, 0, {BTN_X}},
    {"Steer", NULL, 2, '/', {BTN_LEFT, BTN_RIGHT}},
    {"Power slide", "Hold it while you steer into a bend, and you\ncome out faster.", 2, '/', {BTN_L, BTN_R}},
    {"Side-swipe", "Tap it to slam into the rider beside you.\nNot for Modo, Limburger and Karbunkle.", 2, '/', {BTN_L, BTN_R}},
    {"Wheelie", "Carries you over rough ground and bombs.\nNot for Limburger and Karbunkle.", 2, '+', {BTN_DOWN, BTN_B}}},
-  {{"Dash", "Tap the throttle quickly for a short burst.", 1, 0, {BTN_B}},
+  {{"Dash", "Tap speed up quickly for a short burst.", 1, 0, {BTN_B}},
    {"Flying start", "Hold both, then let go of the brake.", 2, '+', {BTN_X, BTN_B}},
    {"Jump further", "Lean back while you are in the air.", 1, 0, {BTN_DOWN}},
    {"Land sooner", "Lean forward while you are in the air.", 1, 0, {BTN_UP}},
@@ -355,7 +363,8 @@ void menu_input(MenuInput in) {
   s_message[0] = 0;
   if (in != MENU_OK) s_sure = NULL;
   if (in <= MENU_DOWN || in >= MENU_PREV_TAB) s_moved = SDL_GetTicks();
-  if (it->kind != K_INT || in <= MENU_DOWN) s_host.sound(in <= MENU_DOWN ? RIFF_MOVE : RIFF_PICK); // volumes are heard when they change
+  bool volume = (it->id == M_VOLUME || it->id == M_MUSIC) && (in == MENU_LEFT || in == MENU_RIGHT || in == MENU_OK);
+  if (!volume) s_host.sound(in <= MENU_DOWN ? RIFF_MOVE : RIFF_PICK); // volumes are heard when they change
   switch (in) {
     case MENU_UP: *sel = (*sel + n - 1) % n; break;
     case MENU_DOWN: *sel = (*sel + 1) % n; break;

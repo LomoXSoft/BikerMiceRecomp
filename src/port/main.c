@@ -193,6 +193,9 @@ static void fit_window(void) {
 }
 
 // ---- sound ---------------------------------------------------------------------------
+static s16 *s_riff; // the last sound of the menu, up to the end of the queue
+static int s_riff_len;
+
 // Resamples 32 kHz to the device rate. The ratio follows the queue length by up to
 // half a percent, which hides the difference between the display and console clocks.
 static void push_audio(bool mute) {
@@ -219,6 +222,7 @@ static void push_audio(bool mute) {
   if (pos < 0) pos = 0;
   memmove(in[0], in[n - 3], 3 * sizeof *in);
   if (!mute) music_mix(out[0], m, OUT_RATE, s_cfg.volume * s_cfg.music_volume / 100);
+  s_riff_len = 0; // the queue is the game's now
   if (!mute && queued < target * 4) SDL_QueueAudio(s_audio, out, m * sizeof *out);
 }
 
@@ -387,16 +391,29 @@ static void redraw(void) {
   free(now);
 }
 
-// The game is silent behind the menu, except online, where its own sound goes on.
+// The game is silent behind the menu, except online, where its own sound goes on. A sound that
+// still plays is damped, and the next one comes after a moment of silence: glued together, quick
+// presses would sound like a single one.
 static void play_riff(Riff id, int volume) {
+  enum { DAMP = OUT_RATE * 4 / 1000, GAP = DAMP + OUT_RATE * 12 / 1000 };
   int n;
   const s16 *in = riff_get(id, OUT_RATE, &n);
-  s16 *out = in && s_audio && s_net_state != NET_RUNNING ? malloc(n * 2 * sizeof *out) : NULL;
+  s16 *out = in && s_audio && s_net_state != NET_RUNNING ? calloc(GAP + n, 2 * sizeof *out) : NULL;
   if (!out) return;
-  for (int i = 0; i < n * 2; i++) out[i] = (s16)SDL_clamp(in[i] * volume / 100, -32768, 32767);
+  for (int i = 0; i < n * 2; i++) out[GAP * 2 + i] = (s16)SDL_clamp(in[i] * volume / 100, -32768, 32767);
+  SDL_LockAudioDevice(s_audio);
+  int left = SDL_GetQueuedAudioSize(s_audio) / (2 * sizeof *out), damp = SDL_min(left, DAMP), skip = GAP;
+  if (left && s_riff && left <= s_riff_len) {
+    const s16 *rest = s_riff + (s_riff_len - left) * 2;
+    for (int i = 0; i < damp * 2; i++) out[i] = (s16)(rest[i] * (damp - i / 2) / damp);
+    skip = 0;
+  }
   SDL_ClearQueuedAudio(s_audio);
-  SDL_QueueAudio(s_audio, out, n * 2 * sizeof *out);
-  free(out);
+  SDL_QueueAudio(s_audio, out + skip * 2, (GAP - skip + n) * 2 * sizeof *out);
+  SDL_UnlockAudioDevice(s_audio);
+  free(s_riff);
+  s_riff = out;
+  s_riff_len = GAP + n;
 }
 static void menu_sound(Riff id) { if (s_cfg.menu_sound) play_riff(id, s_cfg.volume); }
 
