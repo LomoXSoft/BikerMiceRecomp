@@ -13,7 +13,7 @@ u16 wide_tile(int bg, int wx, int wy);                  // tilemap entry at a tr
 bool wide_scenery(int bg, int wx, int wy, u16 *entry);  // the same for what is added to empty ground
 int wide_depth_color(void);                             // caves: colour of the depth, or -1
 u16 wide_depth_tile(int wx, int wy);                    // tile that is seen faintly in it
-bool wide_letter(int tx, int ty, u16 *entry);           // BG3 to the right of the picture, in the demo
+bool wide_entry(int bg, int tx, int ty, u16 *entry);    // a tile to the right of the picture that the tilemap doesn't hold
 int wide_panel_shift(int x, int line);                  // where a column of BG3 moves to
 
 bool wide_sprite_repeats(int slot, int tile);           // seen again every 256 columns

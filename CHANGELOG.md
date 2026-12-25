@@ -5,8 +5,9 @@ Newest first. The version is in `VERSION`.
 ## Unreleased
 - The brick wall behind the status panel and the password goes on naturally at the sides of a wide picture. It was
   a mirror image of the original part before.
-- Player select in a wide picture: the crowd follows the stage on down to the left, the runway goes on with its arrows, and
-  different people stand in front. These were mirror images too, with a black bar through the crowd.
+- Player select in a wide picture: to the right it shows what the game's own map of the scene has there, the runway
+  with its arrows, fireworks in the sky and the end of the crowd. To the left, where the map has nothing, the crowd goes
+  on along the stage. Both sides were mirror images before, with a black bar through the crowd.
 
 ## 0.0.5 - online from the menu, every track raced
 - Online games start from the settings menu: a new page to host or to join, with the address typed, pasted or entered

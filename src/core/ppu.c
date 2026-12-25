@@ -107,12 +107,12 @@ static u32 tile_color(int bg, int bpp, int pal, u8 px, int mode) {
 }
 
 // Pixel of a background, at a position of the original picture. Columns to the right
-// of it may come from the demo's list of letters.
+// of it may come from elsewhere: the demo's list of letters, the map of the stage.
 static u32 bg_pixel(int bg, int bpp, int x, int y, int mode) {
   bool big = g.bgmode >> (4 + bg) & 1;
   int px = x + g.bghofs[bg], py = y + g.bgvofs[bg], shift = big ? 4 : 3;
   u16 t;
-  if (x < 256 || !wide_letter(px >> shift, py >> shift, &t)) t = map_entry(bg, px >> shift, py >> shift);
+  if (x < 256 || !wide_entry(bg, px >> shift, py >> shift, &t)) t = map_entry(bg, px >> shift, py >> shift);
   int size = big ? 15 : 7, fx = px & size, fy = py & size;
   if (t & 0x4000) fx = size - fx;
   if (t & 0x8000) fy = size - fy;

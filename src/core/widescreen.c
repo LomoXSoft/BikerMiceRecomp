@@ -146,6 +146,13 @@ static bool track_visible(void) {
   return true;
 }
 
+// Player select: what the map has to the right of the picture, see below.
+enum { STAGE_X = 256, STAGE_Y = 896 }; // where the picture is in the map
+static bool stage_entry(int bg, int tx, int ty, u16 *entry) {
+  *entry = wide_tile(bg, STAGE_X + (tx - (g.bghofs[bg] >> 3)) * 8, STAGE_Y + ty * 8); // two players see a copy, 512 further
+  return true;
+}
+
 // ---- letters of the demo --------------------------------------------------------------
 // The track is seen through big letters that scroll by on BG3. What has left the picture
 // is still in the tilemap; what comes next is read from the game's list of columns.
@@ -165,7 +172,8 @@ static void read_letters(void) {
   }
 }
 
-bool wide_letter(int tx, int ty, u16 *entry) {
+bool wide_entry(int bg, int tx, int ty, u16 *entry) {
+  if (s_screen == S_SELECT) return stage_entry(bg, tx, ty, entry);
   if (s_screen != S_DEMO) return false;
   *entry = s_letters[tx & 63][ty & 31];
   return true;
@@ -220,14 +228,14 @@ static void wall_source(int *x, int *y) { // x in the tilemap, y on the screen
   *y += piece[1] * 8 + line % 16 - line;
 }
 
-// Player select: a stage with a crowd behind it that follows its edge, a runway to the upper right,
-// and more crowd in front, partly as shadows. All of it goes on at the sides with pieces of itself,
-// in the steps that it repeats in itself. In tiles of the tilemap; later pieces cover earlier ones.
-// FLIP is a mirror image. TURN is upside down as well: the floor of the runway is arrows, lilac and
-// green in turns, and the lower side of a lilac one turned over is that of a green one, which the
-// game has no room to show. FILL is one tile all over. EDGE is the edge of the runway with the
-// floor beside it green; the game only has it beside lilac.
-typedef struct { enum { COPY, FLIP, TURN, FILL, EDGE } how; struct { s8 x, y, w, h; } to; u8 x, y; } Patch;
+// Player select: a stage with a crowd behind it, a runway to the upper right and more crowd in
+// front, partly as shadows. The game keeps the scene in a map like a track's, and the picture is
+// a square of it. To the right the map goes on: the runway with its arrows, fireworks in the
+// sky, the end of the crowd. To the left it has nothing, and the crowd goes on with pieces of
+// itself, in the steps that it repeats in itself. So does the crowd that two players have at
+// the lower right, where the map of one player has a starry sky.
+// In tiles of the tilemap; later pieces cover earlier ones. FLIP is a mirror image, FILL one tile all over.
+typedef struct { enum { COPY, FLIP, FILL } how; struct { s8 x, y, w, h; } to; u8 x, y; } Patch;
 static const Patch k_stage[] = {
     // left: people behind the stage
     {FILL, {-12, 0, 12, 32}, 0, 26}, {COPY, {-12, 0, 6, 2}, 0, 1}, {COPY, {-5, 0, 2, 2}, 8, 3},
@@ -235,40 +243,26 @@ static const Patch k_stage[] = {
     {COPY, {-12, 11, 4, 3}, 0, 8}, {COPY, {-8, 11, 3, 2}, 9, 3}, {COPY, {-6, 8, 2, 2}, 8, 3},
     {COPY, {-4, 11, 4, 7}, 4, 7}, {COPY, {-4, 18, 4, 1}, 12, 10}, {COPY, {-8, 15, 4, 5}, 8, 7},
     {COPY, {-12, 19, 4, 7}, 4, 7},
-    // right: the sky, the runway with its arrows, 4 tiles along and 2 up each, the crowd in front
-    {FILL, {32, 0, 12, 26}, 18, 5}, {FILL, {32, 9, 8, 2}, 24, 10}, {FILL, {32, 11, 4, 2}, 28, 10},
-    {FILL, {40, 5, 4, 1}, 24, 10}, {FILL, {40, 7, 4, 2}, 28, 10}, {COPY, {32, 0, 8, 9}, 24, 4},
-    {COPY, {40, 0, 4, 5}, 24, 8}, {COPY, {32, 13, 2, 5}, 30, 14}, {COPY, {34, 12, 2, 5}, 30, 14},
-    {COPY, {36, 11, 2, 5}, 30, 14}, {COPY, {38, 10, 2, 5}, 30, 14}, {COPY, {40, 9, 2, 5}, 30, 14},
-    {COPY, {42, 8, 2, 5}, 30, 14}, {TURN, {32, 10, 4, 1}, 28, 12}, {TURN, {36, 11, 2, 1}, 30, 12},
-    {COPY, {32, 13, 2, 1}, 28, 12}, {EDGE, {34, 12, 2, 1}, 30, 14}, {EDGE, {36, 12, 2, 1}, 30, 15},
-    {EDGE, {34, 13, 2, 1}, 30, 15}, {TURN, {40, 6, 4, 1}, 28, 12}, {COPY, {40, 9, 2, 1}, 28, 12},
-    {EDGE, {42, 8, 2, 1}, 30, 14}, {EDGE, {42, 9, 2, 1}, 30, 15}, {COPY, {32, 25, 1, 1}, 15, 3},
-    {FILL, {32, 26, 12, 6}, 0, 26}, {COPY, {33, 26, 4, 1}, 0, 21}, {FLIP, {36, 25, 1, 1}, 15, 3},
-    {FLIP, {37, 25, 1, 1}, 14, 3}, {FILL, {38, 25, 6, 1}, 0, 26}, {COPY, {36, 26, 1, 1}, 0, 26},
-    {COPY, {38, 24, 4, 1}, 0, 21}, {COPY, {42, 24, 2, 1}, 0, 21}, {COPY, {33, 28, 2, 2}, 24, 29},
-    {COPY, {40, 27, 3, 2}, 3, 3}, {COPY, {37, 29, 3, 1}, 9, 6},
+    // right, two players: the crowd under the second portrait
+    {COPY, {32, 25, 1, 1}, 15, 3}, {FILL, {32, 26, 12, 6}, 0, 26}, {COPY, {33, 26, 4, 1}, 0, 21},
+    {FLIP, {36, 25, 1, 1}, 15, 3}, {FLIP, {37, 25, 1, 1}, 14, 3}, {FILL, {38, 25, 6, 1}, 0, 26},
+    {COPY, {36, 26, 1, 1}, 0, 26}, {COPY, {38, 24, 4, 1}, 0, 21}, {COPY, {42, 24, 2, 1}, 0, 21},
+    {COPY, {33, 28, 2, 2}, 24, 29}, {COPY, {40, 27, 3, 2}, 3, 3}, {COPY, {37, 29, 3, 1}, 9, 6},
 };
-// The crowd in front, as shadows. On the left it rises a little, to stand before the legs of the people
-// behind it. Two players: only those on the left, the second portrait is on the right.
+// The crowd in front, as shadows. It rises a little, to stand before the legs of the people behind it.
 static const Patch k_shadows[] = {
     {FLIP, {-12, 16, 6, 12}, 5, 20}, {FILL, {-12, 28, 6, 4}, 0, 31}, {COPY, {-6, 16, 2, 12}, 5, 20},
     {FILL, {-6, 28, 2, 4}, 0, 31}, {COPY, {-4, 15, 4, 12}, 4, 20}, {FILL, {-4, 27, 4, 5}, 0, 31},
-    {COPY, {32, 22, 4, 10}, 4, 22}, {COPY, {36, 22, 2, 10}, 30, 22}, {COPY, {38, 23, 4, 9}, 28, 22},
-    {COPY, {42, 24, 2, 8}, 8, 23},
 };
-enum { SIDE = MAX_EXTRA / 8, MIRRORED = 0x8000, UPSIDE_DOWN = 0x4000, GREEN_FLOOR = 0x2000, GREEN = 10 << 5 | 28 };
-static u16 s_patched[2][32][2 * SIDE]; // the tile to take, + 1, and how; 0: nothing there
+enum { SIDE = MAX_EXTRA / 8, SHADOWS_Y = 160 }; // the shadows of the map begin at this line of the picture
+static u16 s_patched[2][32][2 * SIDE]; // the tile to take, + 1; 0: nothing there
 
 static void lay_patches(u16 (*out)[2 * SIDE], const Patch *p, int n) {
   for (; n--; p++)
     for (int j = 0; j < p->to.h; j++)
       for (int i = 0; i < p->to.w; i++) {
-        bool mirrored = p->how == FLIP || p->how == TURN, fill = p->how == FILL;
-        int tx = p->to.x + i, x = fill ? p->x : mirrored ? p->x + p->to.w - 1 - i : p->x + i;
-        int y = fill ? p->y : p->how == TURN ? p->y + p->to.h - 1 - j : p->y + j;
-        out[p->to.y + j][tx < 0 ? tx + SIDE : tx - 32 + SIDE] =
-            (y << 5 | x) + 1 + (mirrored ? MIRRORED : 0) + (p->how == TURN ? UPSIDE_DOWN : 0) + (p->how == EDGE ? GREEN_FLOOR : 0);
+        int tx = p->to.x + i, x = p->how == FILL ? p->x : p->how == FLIP ? p->x + p->to.w - 1 - i : p->x + i;
+        out[p->to.y + j][tx < 0 ? tx + SIDE : tx - 32 + SIDE] = ((p->how == FILL ? p->y : p->y + j) << 5 | x) + 1 + (p->how == FLIP ? 0x8000 : 0);
       }
 }
 static bool stage_source(int bg, int *x, int *y) {
@@ -277,14 +271,15 @@ static bool stage_source(int bg, int *x, int *y) {
     lay_patches(s_patched[0], k_shadows, sizeof k_shadows / sizeof *k_shadows);
   }
   int line = (*y + g.bgvofs[bg]) & 511, column = *x < 0 ? *x + MAX_EXTRA : *x - 256 + MAX_EXTRA;
-  if (line > 255 || column < 0 || column >= 2 * MAX_EXTRA || (!bg && *x > 255 && two_players())) return false;
+  if (line > 255 || column < 0 || column >= 2 * MAX_EXTRA) return false;
+  bool right = *x > 255;
+  if (right && !two_players()) return true; // all from the map
+  if (right && !bg) return line < SHADOWS_Y; // the runway, but not the end of the shadows
   u16 from = s_patched[bg][line >> 3][column >> 3];
-  if (!from) return false;
-  int tile = (from & 0x7ff) - 1, px = from & MIRRORED ? 7 - (column & 7) : column & 7, py = from & UPSIDE_DOWN ? 7 - (line & 7) : line & 7;
-  int sx = (tile & 31) * 8 + px, sy = (tile >> 5) * 8 + py;
-  if (from & GREEN_FLOOR && (sy < 119 || (sy == 119 ? sx < 254 : sx + 2 * sy < 491))) sx = (GREEN & 31) * 8 + px, sy = (GREEN >> 5) * 8 + py; // not the edge yet
-  *x = sx;
-  *y += sy - line;
+  if (!from) return right;
+  int tile = (from & 0x7fff) - 1;
+  *x = (tile & 31) * 8 + (from & 0x8000 ? 7 - (column & 7) : column & 7);
+  *y += (tile >> 5) * 8 + (line & 7) - line;
   return true;
 }
 
