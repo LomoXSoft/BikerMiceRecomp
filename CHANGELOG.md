@@ -9,6 +9,10 @@ Newest first. The version is in `VERSION`.
   stronger and with curved glass.
 - The garage around the shop is there for two players too, one in each half, and in 4:3 and 16:10 it has pictures of its
   own in which nothing is cut off. With the new artwork off, 4:3 is the original picture as before.
+- How to play, a page of the settings menu: riding, turbos and jumps, attacks and items, the riders and how to win,
+  with the buttons or keys you have set.
+- Vibration: controllers shake with crashes, hits, landings, turbos and earthquakes. In two-player games each rider
+  feels their own. A switch in the menu turns it off.
 - The triggers of a controller can be used as buttons.
 - Smooth motion is even: every picture in between shows the moment at which the display shows it.
 

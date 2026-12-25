@@ -118,6 +118,15 @@
       "defaults": { "music_volume": "100" }
     },
     {
+      "id": "rumble", "group": "Game", "label": "Vibration",
+      "help": "Crashes, hits and turbos shake the controller.",
+      "choices": [
+        { "label": "On", "set": { "rumble": "1" } },
+        { "label": "Off", "set": { "rumble": "0" } }
+      ],
+      "defaults": { "rumble": "1" }
+    },
+    {
       "id": "auto_resume", "group": "Game", "label": "Continue where you left off",
       "help": "Saves when you quit and continues there on the next start.",
       "choices": [

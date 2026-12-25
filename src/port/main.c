@@ -13,6 +13,7 @@
 #include "music.h"
 #include "net.h"
 #include "rom.h"
+#include "rumble.h"
 #ifdef _WIN32
 #include <direct.h>
 #define mkdir(path, mode) _mkdir(path)
@@ -36,6 +37,7 @@ static int s_slot;
 static char s_title[128];
 static Uint32 s_title_until, s_hint_until;
 static bool s_quit;
+static bool s_net;
 
 static void notify(const char *fmt, ...) {
   va_list ap;
@@ -220,6 +222,7 @@ static SDL_Scancode s_key[2][BTN_COUNT];
 enum { PAD_LT = SDL_CONTROLLER_BUTTON_MAX, PAD_RT, PAD_COUNT }; // the triggers count as buttons
 static int s_btn[BTN_COUNT];
 static u16 s_ignore[2]; // held since the menu closed: not meant for the game
+static bool s_in_hand[2]; // the player last used the controller, not the keyboard
 
 static const char *pad_name(int b) {
   return b < PAD_LT ? SDL_GameControllerGetStringForButton((SDL_GameControllerButton)b)
@@ -267,8 +270,8 @@ static u16 read_player(int p) {
   const Uint8 *keys = SDL_GetKeyboardState(NULL);
   u16 v = 0;
   for (int b = 0; b < BTN_COUNT; b++) {
-    bool down = s_key[p][b] != SDL_SCANCODE_UNKNOWN && keys[s_key[p][b]];
-    if (down || pad_down(p, s_btn[b])) v |= 0x8000 >> b;
+    bool down = s_key[p][b] != SDL_SCANCODE_UNKNOWN && keys[s_key[p][b]], held = pad_down(p, s_btn[b]);
+    if (down || held) { v |= 0x8000 >> b; s_in_hand[p] = held; }
   }
   if (s_pad[p]) {
     const int dead = 12000;
@@ -277,12 +280,33 @@ static u16 read_player(int p) {
     if (x > dead) v |= 0x8000 >> BTN_RIGHT;
     if (y < -dead) v |= 0x8000 >> BTN_UP;
     if (y > dead) v |= 0x8000 >> BTN_DOWN;
+    if (abs(x) > dead || abs(y) > dead) s_in_hand[p] = true;
   }
   // a real pad cannot press opposite directions; the game does not expect it
   if ((v & 0x0300) == 0x0300) v &= ~0x0300;
   if ((v & 0x0c00) == 0x0c00) v &= ~0x0c00;
   s_ignore[p] &= v;
   return v & ~s_ignore[p];
+}
+
+static bool s_rumbling;
+// Once per frame that is shown. A controller that lies on the table stays quiet.
+static void rumble_pads(void) {
+  Rumble r[2];
+  rumble_frame(g.wram, r);
+  for (int p = 0; p < 2; p++) {
+    int rider = s_net ? net_player() : p; // online there is one player here
+    if (s_net && p) break;
+    if (s_cfg.rumble && r[rider].ms && s_pad[p] && s_in_hand[p] && !menu_is_open())
+      SDL_GameControllerRumble(s_pad[p], r[rider].low, r[rider].high, r[rider].ms);
+  }
+  s_rumbling = true;
+}
+static void rumble_stop(void) {
+  rumble_forget();
+  if (!s_rumbling) return;
+  s_rumbling = false;
+  for (int p = 0; p < 2; p++) if (s_pad[p]) SDL_GameControllerRumble(s_pad[p], 0, 0, 0);
 }
 
 // ---- states and rewind -------------------------------------------------------------------
@@ -312,6 +336,7 @@ static bool load_state(const char *slot) {
   size_t size = 0;
   void *buf = SDL_LoadFile(path, &size);
   bool ok = buf && snes_state_load(buf, size);
+  rumble_forget();
   SDL_free(buf);
   return ok;
 }
@@ -337,7 +362,6 @@ static bool rewind_step(void) {
 }
 
 // ---- settings menu --------------------------------------------------------------------------
-static bool s_net;
 
 static bool slot_used(int slot) {
   char path[1200], name[4] = {(char)('0' + slot), 0};
@@ -405,7 +429,10 @@ static void apply(MenuId id) {
       }
       break;
     }
-    case M_RESET: snes_reset(); notify("Reset"); break;
+    case M_RUMBLE: // to feel what it is
+      for (int p = 0; p < 2; p++) if (s_pad[p]) SDL_GameControllerRumble(s_pad[p], s_cfg.rumble * 0x9000, s_cfg.rumble * 0x9000, 250);
+      break;
+    case M_RESET: snes_reset(); rumble_stop(); notify("Reset"); break;
     case M_QUIT: s_quit = true; break;
     default: break; // read where it is needed
   }
@@ -656,9 +683,11 @@ int main(int argc, char **argv) {
     g_opt.interpolate = s_cfg.interpolate && refresh > fps * 1.1;
 
     if ((paused && !step) || (menu_is_open() && !s_net)) {
+      rumble_stop();
       SDL_Delay(8);
       due = SDL_GetPerformanceCounter() / freq;
     } else if (!s_net && keys[SDL_SCANCODE_BACKSPACE] && s_ring_len) {
+      rumble_stop();
       if (rewind_step()) run_frame(true);
       SDL_Delay(1000 * REWIND_STEP / 60 / 3); // three times normal speed
       due = SDL_GetPerformanceCounter() / freq;
@@ -681,6 +710,7 @@ int main(int argc, char **argv) {
           for (int i = 0; i < speed; i++) { run_frame(i > 0); rewind_record(); }
           due += period;
         }
+        rumble_pads();
       }
       if (s_net) net_poll();
       if (g_opt.interpolate && speed == 1 && !step) ppu_interpolate(1 - (due - now) / period);
@@ -691,6 +721,7 @@ int main(int argc, char **argv) {
     if (test_frames && ++shown >= test_frames) s_quit = true;
   }
   if (s_cfg.auto_resume && !test_frames && !was_online) save_state("auto");
+  rumble_stop();
   net_close();
   config_save(&s_cfg, s_ini);
   SDL_Quit();

@@ -64,7 +64,9 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 
 - Widescreen (16:10, 16:9, 21:9) in races, split screen included: real track and opponents, not a stretched
   picture. The menus fill the screen too, and the race panel sits at its edges.
-- A settings menu inside the game, for controller and keyboard: picture, sound, buttons and keys, save states
+- A settings menu inside the game, for controller and keyboard: picture, sound, buttons and keys, save states,
+  and how to play, which the game itself never explains
+- Vibration: crashes, hits, landings and turbos
 - Picture styles: sharp pixels, smooth, rounded edges, or the glow and lines of a 90s television, flat or curved
 - Motion interpolation for displays of 75 Hz and more
 - Replacement music from your own files
@@ -130,6 +132,7 @@ To try it on one computer, start `--host` and `--join 127.0.0.1` in two windows.
 - `art/` holds the pictures of this project; `tools/art.py` turns them into C during the build.
 - `src/core/dsp.c` tracks which voices belong to the music, so that replaced songs can be left out of the mix.
 - `src/port/menu.c` draws the settings menu and `src/port/riff.c` computes its guitar; neither uses anything of the game.
+- `src/port/rumble.c` feels crashes and turbos by watching the riders in work RAM; it never writes to it.
 - `src/port/icon.c` makes the program's icon from the game's art during the build.
 - `src/port/net.c` runs frames with a guess of the remote input and replays them from a saved state if it was wrong.
 - `config/*.hints` lists entry points that cannot be found statically. To extend it, record a session with

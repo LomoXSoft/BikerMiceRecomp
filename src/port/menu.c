@@ -5,7 +5,7 @@
 #include <string.h>
 #include "font.h"
 
-typedef enum { K_BOOL, K_INT, K_ASPECT, K_LOOK, K_SLOT, K_DEVICE, K_BIND, K_ACTION } Kind;
+typedef enum { K_BOOL, K_INT, K_ASPECT, K_LOOK, K_SLOT, K_DEVICE, K_BIND, K_ACTION, K_LESSON } Kind;
 typedef struct {
   MenuId id;
   Kind kind;
@@ -49,14 +49,49 @@ static const Item k_game[] = {
   OTHER(M_CONTINUE, K_ACTION, "Back to the game", "Crank it up and ride."),
   OTHER(M_SAVE, K_SLOT, "Save state", "Left and right choose the slot."),
   OTHER(M_LOAD, K_SLOT, "Load state", "Left and right choose the slot."),
+  SWITCH(M_RUMBLE, rumble, "Vibration", "Off", "On", "Crashes, hits and turbos shake the controller."),
   SWITCH(M_RESUME, auto_resume, "Continue at next start", "Off", "On", "Saves when you quit and goes on from there."),
   SWITCH(M_HINT, menu_hint, "Hint at the start", "Off", "On", "How to open this menu, for a few seconds."),
   OTHER(M_RESET, K_ACTION, "Restart the console", "Goes back to the title. Saved states stay."),
   OTHER(M_QUIT, K_ACTION, "Quit", "Leaving the band already?"),
 };
+// How to play: a page each, in place of rows.
+static const Item k_play[] = {
+  OTHER(M_LESSON, K_LESSON, "Riding", NULL), OTHER(M_LESSON, K_LESSON, "Turbos and jumps", NULL),
+  OTHER(M_LESSON, K_LESSON, "Attacks and items", NULL), OTHER(M_LESSON, K_LESSON, "The riders", NULL),
+  OTHER(M_LESSON, K_LESSON, "How to win", NULL),
+};
+typedef struct { const char *what, *how; int buttons; char join; int b[2]; } Lesson;
+static const Lesson k_lessons[sizeof k_play / sizeof *k_play][7] = {
+  {{"Throttle", NULL, 1, 0, {BTN_B}},
+   {"Brake", NULL, 1, 0, {BTN_X}},
+   {"Steer", NULL, 2, '/', {BTN_LEFT, BTN_RIGHT}},
+   {"Power slide", "Hold it while you steer into a bend, and you\ncome out faster.", 2, '/', {BTN_L, BTN_R}},
+   {"Side-swipe", "Tap it to slam into the rider beside you.\nNot for Modo, Limburger and Karbunkle.", 2, '/', {BTN_L, BTN_R}},
+   {"Wheelie", "Carries you over rough ground and bombs.\nNot for Limburger and Karbunkle.", 2, '+', {BTN_DOWN, BTN_B}}},
+  {{"Dash", "Tap the throttle quickly for a short burst.", 1, 0, {BTN_B}},
+   {"Flying start", "Hold both, then let go of the brake.", 2, '+', {BTN_X, BTN_B}},
+   {"Jump further", "Lean back while you are in the air.", 1, 0, {BTN_DOWN}},
+   {"Land sooner", "Lean forward while you are in the air.", 1, 0, {BTN_UP}},
+   {"Landing", "Tap it all through the jump, and you shoot\noff as soon as you touch the ground.", 1, 0, {BTN_B}}},
+  {{"Attack", "All riders have their own. Each lap gives\nyou three, or more with the shop's shots.", 1, 0, {BTN_Y}},
+   {"Drop a bomb", "For those behind you. Costs one attack.", 2, '+', {BTN_DOWN, BTN_Y}},
+   {"Items", "The box at the top spins after each lap.\nPress to stop it, and again to use what it is:\nnitro, shield, earthquake, clock or money.", 1, 0, {BTN_A}},
+   {"Armour", "The red balls at the top right. A hit costs\none, and with none left you blow up.", 0, 0, {0}}},
+  {{"Throttle", "Tornado Shot, throws them into the air.", 0, 0, {0}},
+   {"Vinnie", "Shooting Star: attack to jump, again to dive.", 0, 0, {0}},
+   {"Modo", "Bionic Crash, a tackle that really hurts.", 0, 0, {0}},
+   {"Limburger", "Plutarkian Beam, lightning that freezes them.", 0, 0, {0}},
+   {"Grease Pit", "Grease Gun. A fast bike, but bad in bends.", 0, 0, {0}},
+   {"Dr. Karbunkle", "Mutation Beam, makes them Fred the Mutant.", 0, 0, {0}}},
+  {{"Main race", "Five races of five laps make a round.\nThe best three go on to the next one.", 0, 0, {0}},
+   {"Battle race", "Be the last one riding, or the first to finish.\nWhoever blows up is out.", 0, 0, {0}},
+   {"Money", "For a good place, and for blowing others up.", 0, 0, {0}},
+   {"Shop", "Engine for speed, tyres for grip, armour\nagainst hits, shots for more attacks.", 0, 0, {0}}},
+};
 #define TAB(name, items) {name, items, sizeof items / sizeof *items}
 static const struct { const char *name; const Item *items; int count; } k_tabs[] = {
-  TAB("PICTURE", k_picture), TAB("SOUND", k_sound), TAB("CONTROLS", k_controls), TAB("GAME", k_game)};
+  TAB("PICTURE", k_picture), TAB("SOUND", k_sound), TAB("CONTROLS", k_controls), TAB("GAME", k_game), TAB("HOW TO PLAY", k_play)};
 enum { TABS = sizeof k_tabs / sizeof *k_tabs, WAIT_MS = 6000 };
 static const char *const k_aspects[] = {"4:3", "16:10", "16:9", "21:9"};
 const char *const g_look_names[LOOKS] = {"Sharp", "Smooth", "Rounded edges", "90s TV", "90s TV, curved"};
@@ -199,6 +234,7 @@ static void change(const Item *it, int dir, bool around) {
     case K_LOOK: s_host.cfg->smooth = step_to(s_host.cfg->smooth, dir, 0, LOOKS - 1, 1, true); break;
     case K_SLOT: *s_host.slot = step_to(*s_host.slot, dir, 0, 9, 1, true); return;
     case K_DEVICE: s_device = step_to(s_device, dir, 0, 2, 1, true); return;
+    case K_LESSON: s_sel[s_tab] = step_to(s_sel[s_tab], dir, 0, k_tabs[s_tab].count - 1, 1, true); s_moved = SDL_GetTicks(); return;
     default: return;
   }
   s_host.apply(it->id);
@@ -487,6 +523,7 @@ static const char *value_of(const Item *it, char *buf, size_t n) {
       return !*name ? "-" : s_device == 2 ? button_name(name) : name;
     }
     case K_ACTION: return it == s_sure ? "Sure? Press again" : "";
+    case K_LESSON: snprintf(buf, n, "%d of %d", s_sel[s_tab] + 1, k_tabs[s_tab].count); return buf;
   }
   return "";
 }
@@ -519,6 +556,38 @@ static void row(const Item *it, int y, int h) {
   }
 }
 
+// What to press comes from the settings, for whatever the player holds.
+static void lessons(const Lesson *l) {
+  const int device = s_by_pad ? 2 : 0;
+  for (int y = 66; l->what; l++) {
+    text(18, y, l->what, k_gold);
+    int x = MENU_W - 15;
+    for (int i = l->buttons - 1; i >= 0; i--) {
+      const char *name = binding(device, l->b[i]);
+      if (device == 2) name = button_name(name);
+      if (!*name) name = "-";
+      x -= text_width(name) + 6;
+      cap(x, y, name);
+      if (i) {
+        char join[2] = {l->join, 0};
+        x -= text_width(join) + 4;
+        text(x + 1, y, join, k_plain);
+        x -= 3;
+      }
+    }
+    y += 11;
+    for (const char *how = l->how; how;) {
+      char line[64];
+      const char *end = strchr(how, '\n');
+      snprintf(line, sizeof line, "%.*s", end ? (int)(end - how) : 63, how);
+      text(18, y, line, k_plain);
+      y += 9;
+      how = end ? end + 1 : NULL;
+    }
+    y += 3;
+  }
+}
+
 void menu_draw(Uint32 *argb) {
   s_px = argb;
   if (s_waiting && SDL_TICKS_PASSED(SDL_GetTicks(), s_wait_until)) s_waiting = false;
@@ -530,17 +599,21 @@ void menu_draw(Uint32 *argb) {
   title(16 + (slam < 120 ? (120 - slam) * 2 : slam < 300 ? slam / 30 % 2 * 2 - 1 : 0), 12, "OPTIONS");
   kerb(43);
 
-  int x = 18;
+  int x = 16, gap = MENU_W - 2 * x;
+  for (int t = 0; t < TABS; t++) gap -= text_width(k_tabs[t].name);
+  gap /= TABS - 1;
   for (int t = 0; t < TABS; t++) {
     int w = text_width(k_tabs[t].name);
     bool on = t == s_tab;
-    if (on) for (int j = 0; j < 12; j++) box(x - 6 + (11 - j) / 3, 31 + j, w + 10, 1, mix(0xfff06818, 0xffa01828, j * 23));
+    if (on) for (int j = 0; j < 12; j++) box(x - 5 + (11 - j) / 3, 31 + j, w + 7, 1, mix(0xfff06818, 0xffa01828, j * 23));
     text(x, 33, k_tabs[t].name, on ? k_white : k_plain);
-    x += w + 16;
+    x += w + gap;
   }
 
   int n = k_tabs[s_tab].count, h = SDL_min(14, 140 / n);
-  for (int i = 0; i < n; i++) row(&k_tabs[s_tab].items[i], 51 + i * h, h);
+  const bool play = k_tabs[s_tab].items == k_play;
+  if (play) { row(selected(), 51, 12); lessons(k_lessons[s_sel[s_tab]]); }
+  else for (int i = 0; i < n; i++) row(&k_tabs[s_tab].items[i], 51 + i * h, h);
 
   char help[128] = "";
   const Item *it = selected();
@@ -562,13 +635,13 @@ void menu_draw(Uint32 *argb) {
     x = cap(x, 209, button_name("rightshoulder"));
     x = text(x, 209, "Page", k_plain) + 8;
     x = cap(x, 209, button_name("a"));
-    x = text(x, 209, "Change", k_plain) + 8;
+    x = text(x, 209, play ? "Next" : "Change", k_plain) + 8;
     x = cap(x, 209, button_name("b"));
   } else {
     x = cap(x, 209, "Tab");
     x = text(x, 209, "Page", k_plain) + 8;
     x = cap(x, 209, "Enter");
-    x = text(x, 209, "Change", k_plain) + 8;
+    x = text(x, 209, play ? "Next" : "Change", k_plain) + 8;
     x = cap(x, 209, "Esc");
   }
   text(x, 209, "Back", k_plain);

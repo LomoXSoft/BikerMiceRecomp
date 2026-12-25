@@ -26,6 +26,7 @@ static const Field k_fields[] = {
   F(auto_resume, T_BOOL, 0, 1, "save on exit and continue there on the next start"),
   F(menu_hint, T_BOOL, 0, 1, "say at the start how to open the settings menu"),
   F(menu_sound, T_BOOL, 0, 1, "guitar in the settings menu"),
+  F(rumble, T_BOOL, 0, 1, "controllers shake with crashes, hits, landings and turbos"),
   F(rewind_seconds, T_INT, 0, 120, "0 = off; about 2.7 MB per second"),
   F(fast_forward, T_INT, 2, 16, "speed while fast forward is held"),
   F(net_port, T_INT, 1, 65535, "UDP port for hosting online games"),
@@ -40,7 +41,7 @@ void config_defaults(Config *c) {
   static const char *const pads[BTN_COUNT] = {"a", "x", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "b", "y", "leftshoulder", "rightshoulder"};
   memset(c, 0, sizeof *c);
   set_str(c->aspect, sizeof c->aspect, "16:9");
-  c->vsync = c->no_sprite_limit = c->new_art = c->interpolate = c->menu_hint = c->menu_sound = true;
+  c->vsync = c->no_sprite_limit = c->new_art = c->interpolate = c->menu_hint = c->menu_sound = c->rumble = true;
   c->window_scale = 3;
   c->volume = 80;
   c->music_volume = 100;
