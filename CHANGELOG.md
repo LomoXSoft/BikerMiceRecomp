@@ -7,6 +7,8 @@ Newest first. The version is in `VERSION`.
   controllers, save states, restart and quit. Changes show at once and are kept.
 - New picture styles, in the menu or with F8: rounded edges, and the glow and lines of a 90s television, either flat or
   stronger and with curved glass.
+- The garage around the shop is there for two players too, one in each half, and in 4:3 and 16:10 it has pictures of its
+  own in which nothing is cut off. With the new artwork off, 4:3 is the original picture as before.
 - The triggers of a controller can be used as buttons.
 - Smooth motion is even: every picture in between shows the moment at which the display shows it.
 

@@ -31,7 +31,7 @@ static const Item k_picture[] = {
   SWITCH(M_VSYNC, vsync, "V-Sync", "Off", "On", NULL),
   SWITCH(M_INTERPOLATE, interpolate, "Smooth motion", "Off", "On", "Extra pictures on displays of 75 Hz and more.\nAdds one frame of delay."),
   SWITCH(M_SPRITES, no_sprite_limit, "Sprite flicker", "As on the console", "Reduced", NULL),
-  SWITCH(M_ART, new_art, "New artwork", "Off", "On", "A whole garage around the shop, in wide\nformats with one player."),
+  SWITCH(M_ART, new_art, "New artwork", "Off", "On", "A whole garage around the shop, for one\nand two players."),
 };
 static const Item k_sound[] = {
   NUMBER(M_VOLUME, volume, "Volume", 0, 100, 5, "%d", NULL),

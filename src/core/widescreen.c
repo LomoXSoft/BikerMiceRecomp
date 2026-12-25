@@ -35,7 +35,7 @@ typedef enum {
 } Screen;
 static Screen s_screen;
 static int s_camera[2][2];
-static bool s_unfolding, s_whole_wall;
+static bool s_unfolding, s_whole_wall, s_two_shops;
 
 static const u16 k_clip_tests[2][4] = {{0x9e87, 0x9eff, 0x9f5b, 0x9fd3}, {0x9fa9, 0xa021, 0xa07d, 0xa0f5}}; // bank $80
 // Player select: a rider who leaves gets this many frames to drive, up to $c000, which ends
@@ -61,6 +61,7 @@ void wide_configure(u8 *rom, int extra) {
 }
 
 static int ram16(u32 a) { return g.wram[a] | g.wram[a + 1] << 8; }
+static bool two_players(void) { return ram16(0x90) != 0; }
 
 // ---- track ----------------------------------------------------------------------------
 static u16 tile_of_block(int block, int wx, int wy) {
@@ -232,7 +233,8 @@ static bool garage_source(int bg, int *x, int *y) {
 }
 // New artwork: with one player the shop is a strip with nothing above and below. A picture as
 // high as the screen takes the place of its wall, behind the mechanic and the two screens.
-bool wide_picture(void) { return g_opt.new_art && s_whole_wall; }
+// With two players each has such a strip, and a picture that is as high.
+bool wide_picture(void) { return g_opt.new_art && (s_whole_wall || s_two_shops); }
 bool wide_wall(int bg, int px, u16 entry, u16 color) {
   enum { PLATES = 5, FRAMES = 2, EDGE = 0x71, BARE = 0x79, FLOOR_END = 0xd0 }; // palettes; tiles
   int tile = entry & 0x3ff, pal = entry >> 10 & 7;
@@ -242,11 +244,15 @@ bool wide_wall(int bg, int px, u16 entry, u16 color) {
   return bg == 0 && pal == FRAMES && color == g.cgram[PLATES * 16 + 5]; // a rim around the screens
 }
 int wide_picture_color(int x, int line) {
+  enum { LOWER = 115 }; // first line of the second player; the ones before it are black
   int h = g.bghofs[0] & 511;
   if (x - garage_shift(false) + h < 256 + g_opt.extra) return -1; // still the status panel
-  x += h - 256 - garage_shift(true) + (g_art_shop.w - 256) / 2;
-  if (x < 0 || x >= g_art_shop.w || line < 1 || line > g_art_shop.h) return -1;
-  return g_art_shop.colors[g_art_shop.pixels[(line - 1) * g_art_shop.w + x]];
+  bool narrow = g_opt.extra <= (g_art_shop_narrow.w - 256) / 2;
+  const Art *art = s_two_shops ? narrow ? &g_art_shop_two_narrow : &g_art_shop_two : narrow ? &g_art_shop_narrow : &g_art_shop;
+  int y = line - (s_two_shops && line >= LOWER ? LOWER : 1);
+  x += h - 256 - garage_shift(true) + (art->w - 256) / 2;
+  if (x < 0 || x >= art->w || y < 0 || y >= art->h) return -1;
+  return art->colors[art->pixels[y * art->w + x]];
 }
 // The picture of the wall is as high as the screen, but the game shows a strip of it.
 bool wide_whole_wall(void) { return s_whole_wall; }
@@ -273,9 +279,8 @@ bool wide_source(int bg, int *x, int *y) {
       return bg < 2;
     case S_SELECT:
       if (bg == 0) { // shadows of the crowd; the portraits are not repeated
-        bool two = ram16(0x90) != 0;
         *x = mirror(*x);
-        return *y >= 128 && !(two && *x > 127);
+        return *y >= 128 && !(two_players() && *x > 127);
       }
       if (bg == 1) {
         int top = g.bgvofs[1] & 0x1ff;
@@ -344,11 +349,14 @@ static Screen find_screen(void) {
 }
 
 void wide_begin_frame(void) {
-  s_screen = g_opt.extra ? find_screen() : S_CLOSED;
+  bool garage = ram16(0x3a) == 6 && (ram16(0x80) == 3 || ram16(0x80) == 4);
+  // the original picture is left alone, except that the garage has new artwork
+  s_screen = g_opt.extra || (garage && g_opt.new_art) ? find_screen() : S_CLOSED;
   if (s_screen == S_DEMO) read_letters();
   if (wide_track()) scenery_update();
   // one player: a single tilemap, and HDMA switches the layers off around the strip
   s_whole_wall = s_screen == S_GARAGE && (g.bgsc[1] & 3) == 3 && g.hdmaen & 0x80;
+  s_two_shops = s_screen == S_GARAGE && two_players();
 }
 bool wide_active(void) { return s_screen != S_CLOSED; }
 bool wide_track(void) { return s_screen >= S_RACE; }

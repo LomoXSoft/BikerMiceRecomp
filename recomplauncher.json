@@ -61,7 +61,7 @@
     },
     {
       "id": "new_art", "group": "Picture", "label": "New artwork",
-      "help": "A whole garage around the shop, in wide formats with one player. F6 switches while playing.",
+      "help": "A whole garage around the shop, for one and two players. F6 switches while playing.",
       "choices": [
         { "label": "On", "set": { "new_art": "1" } },
         { "label": "Off", "set": { "new_art": "0" } }

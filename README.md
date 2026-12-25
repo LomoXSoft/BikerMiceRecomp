@@ -85,7 +85,7 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 | P, O | pause, advance one frame |
 | F2 / F3 / F4 | widescreen / sprite limit / motion interpolation |
 | F8 | picture style: sharp, smooth, rounded edges, 90s TV, curved 90s TV |
-| F6 | new artwork: the garage around the shop, in widescreen with one player |
+| F6 | new artwork: the garage around the shop |
 | F11, Ctrl+R, Esc | fullscreen, reset, quit |
 
 All settings are also in `bikermice.ini`, with a few more than the menu has. It is created on first start in the user data directory

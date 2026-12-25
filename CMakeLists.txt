@@ -60,13 +60,16 @@ file(CONFIGURE OUTPUT ${GEN}/images.c CONTENT
   "#include \"snes.h\"\n@IMAGE_DECLS@const RecompImage *const g_recomp_images[] = {@IMAGE_REFS@0};\n" @ONLY)
 
 # ---- pictures of this project -------------------------------------------------
-add_custom_command(OUTPUT ${GEN}/art_shop.c
-  COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/art.py ${CMAKE_SOURCE_DIR}/art/shop.png g_art_shop ${GEN}/art_shop.c
-  DEPENDS ${CMAKE_SOURCE_DIR}/tools/art.py ${CMAKE_SOURCE_DIR}/art/shop.png
-  COMMENT "Converting the artwork" VERBATIM)
+foreach(name shop shop_narrow shop_two shop_two_narrow)
+  add_custom_command(OUTPUT ${GEN}/art_${name}.c
+    COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tools/art.py ${CMAKE_SOURCE_DIR}/art/${name}.png g_art_${name} ${GEN}/art_${name}.c
+    DEPENDS ${CMAKE_SOURCE_DIR}/tools/art.py ${CMAKE_SOURCE_DIR}/art/${name}.png
+    COMMENT "Converting the artwork: ${name}" VERBATIM)
+  list(APPEND ART_SOURCES ${GEN}/art_${name}.c)
+endforeach()
 
 add_library(core STATIC src/core/apu.c src/core/bus.c src/core/dsp.c src/core/exec.c src/core/interp.c src/core/ppu.c src/core/widescreen.c src/core/scenery.c
-  src/port/rom.c ${GEN}/images.c ${GEN}/art_shop.c ${GEN_SOURCES})
+  src/port/rom.c ${GEN}/images.c ${ART_SOURCES} ${GEN_SOURCES})
 # The generated files are large; -O1 keeps the build short and is far more than fast enough.
 set_source_files_properties(${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
 target_include_directories(core PUBLIC src/core)
