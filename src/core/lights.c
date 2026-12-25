@@ -78,8 +78,8 @@ static const u8 k_sprites[] = {232, 233, 234, 236, 237, 238, 239, 241, 242, 243,
 // those of the track seen from above, which the picture shows turned by 45 degrees and
 // flattened: to the right is x + y, down is (y - x) / 2, and a rider's height lifts it, a
 // pixel for each step. A bike is about 34 long.
-enum { RIDERS = 6, BODY = 0x700, BIKE = 0x1780, RECORD = 0x50, HORIZON = 1024 };
-enum { AT = 0x08, HEIGHT = 0x14, ACT = 0x24, FACING = 0x22, AHEAD = 8, GROUND = 1, IN_AIR = 2 };
+enum { RIDERS = 6, BODY = 0x700, RECORD = 0x50, HORIZON = 1024 };
+enum { AT = 0x08, HEIGHT = 0x14, ACT = 0x24, FACING = 0x26, LIFT = 0x4e, AHEAD = 8, GROUND = 1, IN_AIR = 2 };
 enum { REACH = 150, REAR = 15, BRAKE_FRAMES = 10, PACES = 5, JUMP = 48 };
 
 // The six machines, each with the lamps its drawing has. Whoever rides in a place has brought
@@ -94,15 +94,30 @@ typedef struct {
   float colour[3];
   float brake;               // its rear light; 0: none is drawn
   u16 chrome, metal;         // the colours of its palette that are polished metal, and duller metal: a bit each
+  const s8 (*drawn)[2];      // where its lamps are in each of its sixteen drawings, or the middle between its two, if not where ahead and high have them
+  bool floats;               // it hovers, now higher and now lower
 } Machine;
+// The game has sixteen drawings of a machine, one for each sixteenth of the round, and they are
+// drawings, not views of one model: a lamp is not always where a model would have it. These
+// are read off the drawings, in pixels from the point of the road the machine stands on: to
+// the right, and down. Where a drawing hides the lamp, it is where the others suggest.
+enum { DRAWINGS = 16 };
+static const s8 k_throttle_lamp[DRAWINGS][2] = {{11, -21}, {12, -19}, {12, -18}, {16, -18}, {16, -14}, {14, -13}, {8, -10}, {-6, -12},
+                                                {-11, -14}, {-14, -17}, {-15, -20}, {-10, -21}, {-7, -22}, {-7, -25}, {-4, -25}, {4, -25}};
+static const s8 k_vinnie_lamp[DRAWINGS][2] = {{13, -19}, {18, -15}, {20, -8}, {20, -5}, {17, -5}, {7, 0}, {0, -1}, {-9, -2},
+                                              {-16, -3}, {-18, -7}, {-19, -9}, {-18, -14}, {-14, -16}, {-7, -22}, {0, -23}, {7, -22}};
+static const s8 k_limburger_lamp[DRAWINGS][2] = {{12, -8}, {16, -4}, {18, 1}, {15, 4}, {11, 6}, {8, 7}, {1, 10}, {-9, 9},
+                                                 {-13, 8}, {-16, 6}, {-19, 4}, {-17, -4}, {-13, -8}, {-10, -10}, {0, -12}, {9, -10}};
+static const s8 k_karbunkle_lamp[DRAWINGS][2] = {{10, -22}, {14, -20}, {16, -15}, {14, -15}, {11, -12}, {7, -9}, {0, -9}, {-8, -8},
+                                                 {-13, -12}, {-16, -14}, {-19, -15}, {-17, -21}, {-14, -20}, {-9, -24}, {-1, -24}, {6, -24}};
 static const Machine k_machine[] = {
-  {{0x1dd8, 0x50e3}, 1, 0, 15, 13, 132, 0.40f, 1.00f, {0.42f, 0.50f, 0.66f}, 1.0f, 0x0006, 0x0008},  // one big round lamp with blue glass, high on the fork
-  {{0x1cff, 0x4cc8}, 1, 0, 14, 7, 122, 0.34f, 0.90f, {0.52f, 0.52f, 0.54f}, 0.9f, 0x0002, 0x0004},   // a white lamp at the end of the long fork, over the front wheel
-  {{0x4ce7, 0x7def}, 1, 0, 13, 12, 146, 0.26f, 1.05f, {0.58f, 0.53f, 0.36f}, 1.3f, 0x0020, 0x0008},  // a lamp in the fairing with a long, narrow beam; a big red rear light
-  {{0x110c, 0x04e2}, 2, 12, 12, 28, 84, 0.50f, 0.80f, {0.80f, 0.16f, 0.10f}, 0, 0x0020, 0x0010},     // two red lamps on the front of the tub, which floats high
-  {{0x1172, 0x18da}, 1, 0, 24, 8, 92, 0.30f, 0.70f, {0.62f, 0.40f, 0.15f}, 0.5f, 0x0100, 0x0080},    // a small old lamp at the end of a very long fork
-  {{0x0efe, 0x40f9}, 2, 14, 10, 5, 98, 0.40f, 0.80f, {0.62f, 0.52f, 0.12f}, 0, 0, 0x0400},      // two round yellow globes at the front of the walker, low: wide light
-  {{0, 0}, 1, 0, 12, 10, 124, 0.36f, 1.00f, {0.50f, 0.47f, 0.38f}, 1.0f, 0, 0},            // not known, as while a hit changes its colours for the first time
+  {{0x1dd8, 0x50e3}, 1, 0, 13, 19, 132, 0.40f, 1.00f, {0.42f, 0.50f, 0.66f}, 1.0f, 0x0006, 0x0008, k_throttle_lamp, false}, // one big round lamp with blue glass, at the side of the fork
+  {{0x1cff, 0x4cc8}, 1, 0, 6, 17, 122, 0.34f, 0.90f, {0.52f, 0.52f, 0.54f}, 0.9f, 0x0002, 0x0004, NULL, false}, // a white lamp at the top of the long fork, below the handlebars
+  {{0x4ce7, 0x7def}, 1, 0, 17, 10, 146, 0.26f, 1.05f, {0.58f, 0.53f, 0.36f}, 1.3f, 0x0020, 0x0008, k_vinnie_lamp, false}, // a lamp in the tip of the fairing with a long, narrow beam; a big red rear light
+  {{0x110c, 0x04e2}, 2, 8, 12, 22, 84, 0.50f, 0.80f, {0.80f, 0.16f, 0.10f}, 0, 0x0020, 0x0010, k_limburger_lamp, true}, // two red lamps on the front of the tub, which floats
+  {{0x1172, 0x18da}, 1, 0, 15, 15, 92, 0.30f, 0.70f, {0.62f, 0.40f, 0.15f}, 0.5f, 0x0100, 0x0080, NULL, false}, // a small old lamp half way down a very long fork
+  {{0x0efe, 0x40f9}, 2, 8.5f, 11, 16, 98, 0.40f, 0.80f, {0.62f, 0.52f, 0.12f}, 0, 0, 0x0400, k_karbunkle_lamp, false}, // two round yellow globes at the front of the walker, as high as its legs: wide light
+  {{0, 0}, 1, 0, 12, 12, 124, 0.36f, 1.00f, {0.50f, 0.47f, 0.38f}, 1.0f, 0, 0, NULL, false}, // not known, as while a hit changes its colours for the first time
 };
 static u8 s_who[6] = {SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE};
 // Karbunkle's walker fires a jet below it while it is in the air. The jet has the yellow of
@@ -119,6 +134,9 @@ typedef struct {
   bool on;
   bool air;
   float x, y, z, hx, hy; // z: its height, with its jumps
+  float px, py;          // the way its drawing looks
+  int drawing;           // which of the sixteen
+  float lift;            // how high it floats, if it does
   float pace[PACES];
   int brake;
 } Bike;
@@ -373,7 +391,7 @@ bool lights_shadow(int tile, int palette) { return s_shadows && tile == SHADOW_T
 
 void lights_end_frame(void) {
   for (int k = 0; k < RIDERS; k++) {
-    const u8 *body = g.wram + BODY + k * RECORD, *bike = g.wram + BIKE + k * RECORD;
+    const u8 *body = g.wram + BODY + k * RECORD;
     Bike *b = &s_next[k], was = *b;
     int act = word(body + ACT);
     b->on = act != 0;
@@ -381,9 +399,17 @@ void lights_end_frame(void) {
     b->y = place(body + AT + 4);
     b->air = act == IN_AIR;
     b->z = (float)word(body + HEIGHT);
-    float turn = (word(bike + FACING) - AHEAD) * (6.2831853f / 256);
+    // The way the machine looks, which is where its lamps shine. It is not always the way it
+    // travels: in a turn it looks further round, and after a hit it spins. Its lamps sit where
+    // its drawing has them, and that is one of sixteen.
+    int facing = word(body + FACING) & 0xff;
+    b->drawing = facing * DRAWINGS / 256;
+    b->lift = (float)word(body + LIFT);
+    float turn = (facing - AHEAD) * (6.2831853f / 256), drawn = b->drawing * (6.2831853f / DRAWINGS);
     b->hx = cosf(turn);
     b->hy = sinf(turn);
+    b->px = cosf(drawn);
+    b->py = sinf(drawn);
     // The game has no sign for the brake. A bike that loses speed fast shows its brake light,
     // whoever rides it; one that stops dead has hit something, or the game stands still.
     float step = hypotf(b->x - was.x, b->y - was.y), lost = 0;
@@ -397,6 +423,20 @@ void lights_end_frame(void) {
 
 void lights_line(int line) {
   s_known[line - 1] = wide_origin(0, line, &s_ox[line - 1], &s_oy[line - 1]);
+}
+
+// Where a lamp sits in the picture, from the point of the road its machine stands on.
+static void lamp_at(const Machine *m, const Bike *b, int i, float *u, float *v) {
+  const float side = m->lamps > 1 ? (i ? m->apart : -m->apart) / 2 : 0, lift = m->floats ? b->lift : 0;
+  float lx = side * b->py, ly = -side * b->px;
+  if (m->drawn) {
+    *u = m->drawn[b->drawing][0] + lx + ly;
+    *v = m->drawn[b->drawing][1] + (ly - lx) / 2 - lift;
+  } else {
+    lx += m->ahead * b->px, ly += m->ahead * b->py;
+    *u = lx + ly;
+    *v = (ly - lx) / 2 - m->high - lift;
+  }
 }
 
 // Where the riders are in a view: on the track, and in pixels, each at its own height.
@@ -493,6 +533,8 @@ static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
     const float up = at[k].wz - base, sx = at[k].x, sy = at[k].y;
     const float ox = (float)(s_ox[mid] - g_opt.extra), oy = (float)(s_oy[mid] - mid - HORIZON);
     const float night = s_night ? k_night_beam : 1;
+    // seen from behind, the machine hides its lamps, and little of their glow shows
+    const float turned = 1.6f + now->py - now->px, shows = turned < 0.3f ? 0.3f : turned > 1 ? 1 : turned;
     // the part of the picture its light can fall on: around it, and as far as the beam goes
     float far = m->ahead + m->high * 0.8f + m->reach, wide = 4 + m->reach * m->spread + m->apart / 2;
     float x0 = sx - 36, x1 = sx + 36, y0 = sy + up - 24, y1 = sy + up + 24;
@@ -518,10 +560,10 @@ static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
         float lamp = 0, glow = 0, brake = 0, jet = 0, wall = 0, end = 0;
         // the lamps themselves, on the machine: a small glow where each sits
         for (int i = 0; i < m->lamps; i++) {
-          float side = m->lamps > 1 ? (i ? m->apart : -m->apart) / 2 : 0;
-          float lx = m->ahead * now->hx + side * now->hy, ly = m->ahead * now->hy - side * now->hx;
-          float gu = px - sx - (lx + ly), gv = py - sy - ((ly - lx) / 2 - m->high), d = sqrtf(gu * gu + gv * gv) / 9;
-          if (d < 1) glow += 0.6f * (1 - d) * (1 - d);
+          float lu, lv;
+          lamp_at(m, now, i, &lu, &lv);
+          float gu = px - sx - lu, gv = py - sy - lv, d = sqrtf(gu * gu + gv * gv) / 9;
+          if (d < 1) glow += 0.6f * (1 - d) * (1 - d) * shows;
         }
         const Spot *s = road ? spot(cx, cy, px + ox, py + oy) : NULL;
         bool hidden = s && (s->h == NOWHERE || behind(s->x, s->y)); // no ground of its own to light
@@ -584,7 +626,7 @@ static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
         if (lamp <= 0 && glow <= 0 && brake <= 0 && jet <= 0 && wall <= 0) continue;
         // the start of its beam shows on the machine itself, where the lamps are drawn
         float du = px - sx, dv = py - (sy - MIDDLE), own = (OWN - sqrtf(du * du + dv * dv)) / (OWN / 2);
-        own = own < 0 || end > 0 ? 0 : own > 1 ? 1 : own;
+        own = own < 0 || end > 0 ? 0 : (own > 1 ? 1 : own) * shows;
         const float stands = hidden && !end ? 0 : lamp; // on what stands: the light of the ground it hides, or its own
         for (int c = 0; c < 3; c++) {
           float near = glow * m->colour[c] + jet * k_jet[c];

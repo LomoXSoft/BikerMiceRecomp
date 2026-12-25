@@ -8,9 +8,10 @@ Newest first. The version is in `VERSION`.
   and lightning. The counters and signs of the game stay as they are, and in split screen each view keeps its own
   light. Only the picture changes; the game does not know about it.
 - Headlights: every machine throws light on the road ahead of it, each with the lamps its drawing has: Throttle's
-  one big lamp with blue glass, Modo's white one at the end of the fork, Vinnie's long narrow beam, Grease Pit's small
+  one big lamp with blue glass, Modo's white one at the top of the fork, Vinnie's long narrow beam, Grease Pit's small
   orange lamp, the wide light of the two round yellow globes on Karbunkle's walker, and the two red lamps on the
-  front of Limburger's tub. The light lies on the ground of the track: it climbs ramps, stops at ledges, and goes
+  front of Limburger's tub. Each lamp glows where the drawing has it, whichever way the machine is turned, and the
+  beam points the way the machine is drawn, also while it slides. The light lies on the ground of the track: it climbs ramps, stops at ledges, and goes
   behind the walls and fences that the riders go behind. Where a beam meets something that stands, a wall of the
   fortress or the factory, a fence, a post, the front of a house in the city, it shows on it as a round spot, bright
   in the middle, and faint where it only grazes it. In the city and the desert it goes on over the pavement and the
