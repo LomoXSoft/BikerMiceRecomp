@@ -64,6 +64,8 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 
 - Widescreen (16:10, 16:9, 21:9) in races, split screen included: real track and opponents, not a stretched
   picture. The menus fill the screen too, and the race panel sits at its edges.
+- A settings menu inside the game, for controller and keyboard: picture, sound, buttons and keys, save states
+- Picture styles: sharp pixels, smooth, rounded edges, or the glow and lines of a 90s television, flat or curved
 - Motion interpolation for displays of 75 Hz and more
 - Replacement music from your own files
 - Two-player games over the network, with rollback
@@ -77,14 +79,16 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 |---|---|
 | Arrows, Z X A S, Q W | D-pad, B A Y X, L R |
 | Enter / Right Shift | Start / Select |
+| F1, or hold L3 + R3 | settings menu; the game waits behind it, except online |
 | F5 / F7, 0-9 | save / load state, choose slot |
 | Backspace / Tab | rewind / fast forward (hold) |
 | P, O | pause, advance one frame |
 | F2 / F3 / F4 | widescreen / sprite limit / motion interpolation |
+| F8 | picture style: sharp, smooth, rounded edges, 90s TV, curved 90s TV |
 | F6 | new artwork: the garage around the shop, in widescreen with one player |
 | F11, Ctrl+R, Esc | fullscreen, reset, quit |
 
-Everything else is in `bikermice.ini`, created on first start in the user data directory
+All settings are also in `bikermice.ini`, with a few more than the menu has. It is created on first start in the user data directory
 (`~/.local/share/BikerMiceRecomp` on Linux, `%APPDATA%\BikerMiceRecomp` on Windows, or the folder in the environment
 variable `RECOMPLAUNCHER_DATA`).
 
@@ -125,6 +129,7 @@ To try it on one computer, start `--host` and `--join 127.0.0.1` in two windows.
 - `src/core/scenery.c` fills the ground that some tracks leave empty, with copies of what the track consists of.
 - `art/` holds the pictures of this project; `tools/art.py` turns them into C during the build.
 - `src/core/dsp.c` tracks which voices belong to the music, so that replaced songs can be left out of the mix.
+- `src/port/menu.c` draws the settings menu and `src/port/riff.c` computes its guitar; neither uses anything of the game.
 - `src/port/icon.c` makes the program's icon from the game's art during the build.
 - `src/port/net.c` runs frames with a guess of the remote input and replays them from a saved state if it was wrong.
 - `config/*.hints` lists entry points that cannot be found statically. To extend it, record a session with

@@ -1,0 +1,41 @@
+// The settings menu over the game: F1, or L3 and R3 held together.
+#pragma once
+#include <SDL.h>
+#include <stdbool.h>
+#include "config.h"
+#include "looks.h"
+#include "riff.h"
+
+enum { MENU_W = 256, MENU_H = 224 };
+
+typedef enum {
+  M_FULLSCREEN, M_WINDOW, M_ASPECT, M_PIXELS, M_LOOK, M_INTEGER, M_VSYNC, M_INTERPOLATE, M_SPRITES, M_ART,
+  M_VOLUME, M_MUSIC, M_GUITAR,
+  M_DEVICE, M_BIND, M_DEFAULTS,
+  M_CONTINUE, M_SAVE, M_LOAD, M_RESUME, M_HINT, M_RESET, M_QUIT
+} MenuId;
+
+typedef struct {
+  Config *cfg;
+  int *slot;                 // of save states
+  void (*apply)(MenuId id);  // a setting has changed, or an action was chosen
+  bool (*slot_used)(int slot);
+  void (*sound)(Riff id);
+} MenuHost;
+
+typedef enum { MENU_UP, MENU_DOWN, MENU_LEFT, MENU_RIGHT, MENU_OK, MENU_BACK, MENU_PREV_TAB, MENU_NEXT_TAB } MenuInput;
+
+void menu_init(const MenuHost *host);
+void menu_open(bool online); // online: what belongs to both players cannot be changed
+void menu_close(void);
+bool menu_is_open(void);
+void menu_input(MenuInput in);
+// A key was pressed. False when it means nothing here and may do its usual work.
+bool menu_key(SDL_Keycode key, Uint16 mod);
+// While the menu waits for a new button: the name of one that was pressed. False when it does not wait.
+bool menu_pad_button(const char *name);
+void menu_pad_type(SDL_GameControllerType type); // of the controller in use, for the names of its buttons
+void menu_message(const char *text);             // shown in place of the help until the next input
+void menu_draw(Uint32 *argb);                    // MENU_W * MENU_H pixels
+extern const char *const g_look_names[LOOKS];
+void menu_draw_hint(Uint32 *argb);               // how to open the menu, for the first seconds

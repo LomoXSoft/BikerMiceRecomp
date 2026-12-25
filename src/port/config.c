@@ -13,7 +13,7 @@ static const Field k_fields[] = {
   F(aspect, T_STR, 0, 0, "4:3 (original picture), 16:10, 16:9 or 21:9; wide formats extend the track view"),
   F(square_pixels, T_BOOL, 0, 1, "1 = square pixels, 0 = 8:7 pixels as on a television"),
   F(integer_scale, T_BOOL, 0, 1, "only use whole-number scaling"),
-  F(smooth, T_BOOL, 0, 1, "bilinear filtering"),
+  F(smooth, T_INT, 0, 4, "how the picture is made big: 0 = sharp pixels, 1 = smooth, 2 = rounded edges, 3 = 90s television, 4 = the same with stronger lines and curved glass"),
   F(fullscreen, T_BOOL, 0, 1, NULL),
   F(window_scale, T_INT, 1, 10, NULL),
   F(vsync, T_BOOL, 0, 1, NULL),
@@ -24,6 +24,8 @@ static const Field k_fields[] = {
   F(volume, T_INT, 0, 100, NULL),
   F(music_volume, T_INT, 0, 200, "replacement music, relative to the game's sound"),
   F(auto_resume, T_BOOL, 0, 1, "save on exit and continue there on the next start"),
+  F(menu_hint, T_BOOL, 0, 1, "say at the start how to open the settings menu"),
+  F(menu_sound, T_BOOL, 0, 1, "guitar in the settings menu"),
   F(rewind_seconds, T_INT, 0, 120, "0 = off; about 2.7 MB per second"),
   F(fast_forward, T_INT, 2, 16, "speed while fast forward is held"),
   F(net_port, T_INT, 1, 65535, "UDP port for hosting online games"),
@@ -38,7 +40,7 @@ void config_defaults(Config *c) {
   static const char *const pads[BTN_COUNT] = {"a", "x", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "b", "y", "leftshoulder", "rightshoulder"};
   memset(c, 0, sizeof *c);
   set_str(c->aspect, sizeof c->aspect, "16:9");
-  c->vsync = c->no_sprite_limit = c->new_art = c->interpolate = true;
+  c->vsync = c->no_sprite_limit = c->new_art = c->interpolate = c->menu_hint = c->menu_sound = true;
   c->window_scale = 3;
   c->volume = 80;
   c->music_volume = 100;

@@ -7,7 +7,8 @@ typedef struct {
   char rom[1024];
   char aspect[8];       // 4:3, 16:10, 16:9 or 21:9
   bool square_pixels;   // false: 8:7 pixels like on a CRT
-  bool integer_scale, smooth, fullscreen, vsync, no_sprite_limit, new_art, interpolate, auto_resume;
+  bool integer_scale, fullscreen, vsync, no_sprite_limit, new_art, interpolate, auto_resume, menu_hint, menu_sound;
+  int smooth;           // LOOK_* in looks.h; the name is from when it was a switch
   int window_scale, volume, music_volume, net_port, net_delay, display_rate, rewind_seconds, fast_forward;
   char key[2][BTN_COUNT][32]; // SDL key names
   char pad[BTN_COUNT][32];    // SDL game controller button names

@@ -87,10 +87,14 @@
       "defaults": { "no_sprite_limit": "1" }
     },
     {
-      "id": "smooth", "group": "Picture", "label": "Scaling",
+      "id": "smooth", "group": "Picture", "label": "Picture style",
+      "help": "How the console's small picture is made big. F8 switches while playing.",
       "choices": [
         { "label": "Sharp pixels", "set": { "smooth": "0" } },
-        { "label": "Smooth", "set": { "smooth": "1" } }
+        { "label": "Smooth", "set": { "smooth": "1" } },
+        { "label": "Rounded edges", "set": { "smooth": "2" } },
+        { "label": "90s TV", "set": { "smooth": "3" } },
+        { "label": "90s TV, curved", "set": { "smooth": "4" } }
       ],
       "defaults": { "smooth": "0" }
     },

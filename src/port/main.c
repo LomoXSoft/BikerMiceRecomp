@@ -8,6 +8,8 @@
 #include <string.h>
 #include "../core/widescreen.h"
 #include "config.h"
+#include "looks.h"
+#include "menu.h"
 #include "music.h"
 #include "net.h"
 #include "rom.h"
@@ -23,16 +25,17 @@ enum { OUT_RATE = 48000, REWIND_STEP = 6, MAX_FRAME_AUDIO = 2048 };
 static Config s_cfg;
 static SDL_Window *s_win;
 static SDL_Renderer *s_ren;
-static SDL_Texture *s_tex;
+static SDL_Texture *s_tex, *s_menu_tex, *s_big_tex, *s_glass_tex, *s_glow_tex; // the last three are made when a look needs them
 static SDL_AudioDeviceID s_audio;
 static SDL_GameController *s_pad[2];
-static char s_dir[1024];
+static char s_dir[1024], s_ini[1100];
 static const RomInfo *s_info;
 static u8 *s_rom;
 static int s_slot;
 #define TITLE "Biker Mice from Mars Recomp v" VERSION
 static char s_title[128];
-static Uint32 s_title_until;
+static Uint32 s_title_until, s_hint_until;
+static bool s_quit;
 
 static void notify(const char *fmt, ...) {
   va_list ap;
@@ -40,6 +43,7 @@ static void notify(const char *fmt, ...) {
   vsnprintf(s_title, sizeof s_title, fmt, ap);
   va_end(ap);
   SDL_SetWindowTitle(s_win, s_title);
+  menu_message(s_title);
   s_title_until = SDL_GetTicks() + 2000;
 }
 
@@ -54,6 +58,112 @@ static void apply_aspect(void) {
   wide_configure(s_rom, extra);
 }
 
+// Over the picture, in whole steps of its own size so that every letter is even.
+static void present_menu(int ow, int oh) {
+  static Uint32 px[MENU_W * MENU_H];
+  if (menu_is_open()) { s_hint_until = 0; menu_draw(px); }
+  else if (s_hint_until && !SDL_TICKS_PASSED(SDL_GetTicks(), s_hint_until)) menu_draw_hint(px);
+  else return;
+  SDL_UpdateTexture(s_menu_tex, NULL, px, MENU_W * sizeof *px);
+  double scale = SDL_min((double)ow / MENU_W, (double)oh / MENU_H);
+  if (scale > 1) scale = floor(scale);
+  SDL_Rect dst = {0, 0, (int)(MENU_W * scale), (int)(MENU_H * scale)};
+  dst.x = (ow - dst.w) / 2;
+  dst.y = (oh - dst.h) / 2;
+  SDL_RenderCopy(s_ren, s_menu_tex, NULL, &dst);
+}
+
+// A texture of at least this size, kept until another size is needed.
+static bool need_texture(SDL_Texture **t, int w, int h, int access) {
+  int tw = 0, th = 0;
+  if (*t) SDL_QueryTexture(*t, NULL, NULL, &tw, &th);
+  if (tw == w && th == h) return false;
+  if (*t) SDL_DestroyTexture(*t);
+  *t = SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_RGB888, access, w, h);
+  return true;
+}
+
+// Like SDL_RenderCopy, but bent like the glass of a tube.
+static void copy_curved(SDL_Texture *t, const SDL_Rect *src, const SDL_Rect *dst, Uint8 light) {
+  enum { NX = 20, NY = 12 }; // less than a tenth of a pixel off
+  static SDL_Vertex v[(NX + 1) * (NY + 1)];
+  static int order[NX * NY * 6];
+  int tw, th;
+  SDL_QueryTexture(t, NULL, NULL, &tw, &th);
+  for (int j = 0, n = 0; j <= NY; j++)
+    for (int i = 0; i <= NX; i++, n++) {
+      float x = 2.0f * i / NX - 1, y = 2.0f * j / NY - 1;
+      v[n].tex_coord = (SDL_FPoint){(x + 1) / 2 * src->w / tw, (y + 1) / 2 * src->h / th};
+      look_curve(&x, &y);
+      v[n].position = (SDL_FPoint){dst->x + (x + 1) / 2 * dst->w, dst->y + (y + 1) / 2 * dst->h};
+      v[n].color = (SDL_Color){light, light, light, 255};
+      if (i < NX && j < NY) {
+        int *o = &order[(j * NX + i) * 6], corners[6] = {n, n + 1, n + NX + 1, n + 1, n + NX + 2, n + NX + 1};
+        memcpy(o, corners, sizeof corners);
+      }
+    }
+  SDL_RenderGeometry(s_ren, t, v, SDL_arraysize(v), order, SDL_arraysize(order));
+}
+
+static void draw_picture(const SDL_Rect *src, const SDL_Rect *dst) {
+  int look = s_cfg.smooth, pitch;
+  if (look >= LOOK_TV && dst->h < 2 * src->h) look = LOOK_SMOOTH; // no room for lines
+  SDL_SetTextureScaleMode(s_tex, look == LOOK_SHARP ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
+  void *px;
+  if (look == LOOK_ROUND) {
+    need_texture(&s_big_tex, MAX_W * ROUND_SCALE, MAX_H * ROUND_SCALE, SDL_TEXTUREACCESS_STREAMING);
+    SDL_Rect big = {0, 0, src->w * ROUND_SCALE, src->h * ROUND_SCALE};
+    if (s_big_tex && !SDL_LockTexture(s_big_tex, &big, &px, &pitch)) {
+      look_round(px, pitch / 4, g_fb[0], MAX_W, src->w, src->h);
+      SDL_UnlockTexture(s_big_tex);
+      SDL_SetTextureScaleMode(s_big_tex, SDL_ScaleModeLinear);
+      SDL_RenderCopy(s_ren, s_big_tex, &big, dst);
+      return;
+    }
+  }
+  if (look >= LOOK_TV) {
+    static bool glass_curved;
+    const bool curved = look == LOOK_CURVED;
+    need_texture(&s_big_tex, MAX_W, dst->h, SDL_TEXTUREACCESS_STREAMING);
+    bool new_glass = need_texture(&s_glass_tex, dst->w, dst->h, SDL_TEXTUREACCESS_STREAMING) || glass_curved != curved;
+    if (new_glass && s_glass_tex && !SDL_LockTexture(s_glass_tex, NULL, &px, &pitch)) {
+      glass_curved = curved;
+      look_tv_glass(curved, px, pitch / 4, dst->w, dst->h);
+      SDL_UnlockTexture(s_glass_tex);
+      SDL_SetTextureBlendMode(s_glass_tex, SDL_BLENDMODE_MOD);
+    }
+    SDL_Rect part = {0, 0, src->w, dst->h};
+    if (s_big_tex && s_glass_tex && !SDL_LockTexture(s_big_tex, &part, &px, &pitch)) {
+      look_tv(curved, px, pitch / 4, dst->h, g_fb[0], MAX_W, src->w, src->h);
+      SDL_UnlockTexture(s_big_tex);
+      SDL_SetTextureScaleMode(s_big_tex, SDL_ScaleModeLinear);
+      SDL_SetTextureBlendMode(s_tex, SDL_BLENDMODE_ADD); // the glow, between the lines too
+      if (curved) {
+        copy_curved(s_big_tex, &part, dst, 255);
+        copy_curved(s_tex, src, dst, 24);
+        need_texture(&s_glow_tex, MAX_W / GLOW_SCALE, MAX_H / GLOW_SCALE + 1, SDL_TEXTUREACCESS_STREAMING);
+        SDL_Rect glow = {0, 0, src->w / GLOW_SCALE, src->h / GLOW_SCALE};
+        if (s_glow_tex && !SDL_LockTexture(s_glow_tex, &glow, &px, &pitch)) {
+          look_glow(px, pitch / 4, g_fb[0], MAX_W, src->w, src->h);
+          SDL_UnlockTexture(s_glow_tex);
+          SDL_SetTextureScaleMode(s_glow_tex, SDL_ScaleModeLinear);
+          SDL_SetTextureBlendMode(s_glow_tex, SDL_BLENDMODE_ADD);
+          copy_curved(s_glow_tex, &glow, dst, 125);
+        }
+      } else {
+        SDL_RenderCopy(s_ren, s_big_tex, &part, dst);
+        SDL_SetTextureColorMod(s_tex, 36, 36, 36);
+        SDL_RenderCopy(s_ren, s_tex, src, dst);
+        SDL_SetTextureColorMod(s_tex, 255, 255, 255);
+      }
+      SDL_SetTextureBlendMode(s_tex, SDL_BLENDMODE_NONE);
+      SDL_RenderCopy(s_ren, s_glass_tex, NULL, dst);
+      return;
+    }
+  }
+  SDL_RenderCopy(s_ren, s_tex, src, dst);
+}
+
 static void present(void) {
   int w = SCREEN_W + 2 * g_opt.extra, h = ppu_height(), ow, oh;
   SDL_UpdateTexture(s_tex, NULL, g_fb, MAX_W * sizeof(u32));
@@ -65,7 +175,8 @@ static void present(void) {
   dst.y = (oh - dst.h) / 2;
   SDL_SetRenderDrawColor(s_ren, 0, 0, 0, 255);
   SDL_RenderClear(s_ren);
-  SDL_RenderCopy(s_ren, s_tex, &src, &dst);
+  draw_picture(&src, &dst);
+  present_menu(ow, oh);
   SDL_RenderPresent(s_ren);
 }
 
@@ -106,7 +217,19 @@ static void push_audio(bool mute) {
 
 // ---- input ----------------------------------------------------------------------------
 static SDL_Scancode s_key[2][BTN_COUNT];
-static SDL_GameControllerButton s_btn[BTN_COUNT];
+enum { PAD_LT = SDL_CONTROLLER_BUTTON_MAX, PAD_RT, PAD_COUNT }; // the triggers count as buttons
+static int s_btn[BTN_COUNT];
+static u16 s_ignore[2]; // held since the menu closed: not meant for the game
+
+static const char *pad_name(int b) {
+  return b < PAD_LT ? SDL_GameControllerGetStringForButton((SDL_GameControllerButton)b)
+                    : SDL_GameControllerGetStringForAxis(b == PAD_LT ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
+}
+static bool pad_down(int p, int b) {
+  if (!s_pad[p] || b < 0) return false;
+  if (b < PAD_LT) return SDL_GameControllerGetButton(s_pad[p], (SDL_GameControllerButton)b);
+  return SDL_GameControllerGetAxis(s_pad[p], b == PAD_LT ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 12000;
+}
 
 static void bind_inputs(void) {
   for (int b = 0; b < BTN_COUNT; b++) {
@@ -115,7 +238,8 @@ static void bind_inputs(void) {
       if (s_cfg.key[p][b][0] && k == SDLK_UNKNOWN) SDL_Log("unknown key name: %s", s_cfg.key[p][b]);
       s_key[p][b] = SDL_GetScancodeFromKey(k);
     }
-    s_btn[b] = SDL_GameControllerGetButtonFromString(s_cfg.pad[b]);
+    s_btn[b] = -1;
+    for (int i = 0; i < PAD_COUNT; i++) if (!strcmp(s_cfg.pad[b], pad_name(i))) s_btn[b] = i;
   }
 }
 
@@ -139,12 +263,12 @@ static void pad_removed(SDL_JoystickID id) {
 }
 
 static u16 read_player(int p) {
+  if (menu_is_open()) return 0; // online the game goes on behind it
   const Uint8 *keys = SDL_GetKeyboardState(NULL);
   u16 v = 0;
   for (int b = 0; b < BTN_COUNT; b++) {
     bool down = s_key[p][b] != SDL_SCANCODE_UNKNOWN && keys[s_key[p][b]];
-    if (s_pad[p] && s_btn[b] != SDL_CONTROLLER_BUTTON_INVALID) down |= SDL_GameControllerGetButton(s_pad[p], s_btn[b]);
-    if (down) v |= 0x8000 >> b;
+    if (down || pad_down(p, s_btn[b])) v |= 0x8000 >> b;
   }
   if (s_pad[p]) {
     const int dead = 12000;
@@ -157,7 +281,8 @@ static u16 read_player(int p) {
   // a real pad cannot press opposite directions; the game does not expect it
   if ((v & 0x0300) == 0x0300) v &= ~0x0300;
   if ((v & 0x0c00) == 0x0c00) v &= ~0x0c00;
-  return v;
+  s_ignore[p] &= v;
+  return v & ~s_ignore[p];
 }
 
 // ---- states and rewind -------------------------------------------------------------------
@@ -211,8 +336,141 @@ static bool rewind_step(void) {
   return snes_state_load(s_ring + s_ring_head * snes_state_size(), snes_state_size());
 }
 
-// ---- main ------------------------------------------------------------------------------------
+// ---- settings menu --------------------------------------------------------------------------
 static bool s_net;
+
+static bool slot_used(int slot) {
+  char path[1200], name[4] = {(char)('0' + slot), 0};
+  state_path(path, sizeof path, name);
+  FILE *f = fopen(path, "rb");
+  if (f) fclose(f);
+  return f != NULL;
+}
+
+// Shows the current moment with new picture settings while the game stands still.
+static void redraw(void) {
+  static s16 drop[MAX_FRAME_AUDIO][2];
+  void *now = malloc(snes_state_size());
+  if (!now) return;
+  snes_state_save(now);
+  for (int i = 0; i < 3; i++) { snes_run_frame(); while (audio_read(drop[0], MAX_FRAME_AUDIO)) {} }
+  snes_state_load(now, snes_state_size());
+  free(now);
+}
+
+// The game is silent behind the menu, except online, where its own sound goes on.
+static void play_riff(Riff id, int volume) {
+  int n;
+  const s16 *in = riff_get(id, OUT_RATE, &n);
+  s16 *out = in && s_audio && !s_net ? malloc(n * 2 * sizeof *out) : NULL;
+  if (!out) return;
+  for (int i = 0; i < n * 2; i++) out[i] = (s16)SDL_clamp(in[i] * volume / 100, -32768, 32767);
+  SDL_ClearQueuedAudio(s_audio);
+  SDL_QueueAudio(s_audio, out, n * 2 * sizeof *out);
+  free(out);
+}
+static void menu_sound(Riff id) { if (s_cfg.menu_sound) play_riff(id, s_cfg.volume); }
+
+// Puts a changed setting into effect, whether it came from the menu or from a key.
+static void apply(MenuId id) {
+  static bool sized; // a program that starts in fullscreen has no window size yet
+  switch (id) {
+    case M_FULLSCREEN:
+      sized |= !(SDL_GetWindowFlags(s_win) & SDL_WINDOW_FULLSCREEN);
+      SDL_SetWindowFullscreen(s_win, s_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
+      if (!s_cfg.fullscreen && !sized) { fit_window(); SDL_SetWindowPosition(s_win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED); }
+      break;
+    case M_WINDOW: fit_window(); break;
+    case M_ASPECT: case M_PIXELS:
+      apply_aspect();
+      if (!s_cfg.fullscreen) fit_window();
+      if (menu_is_open()) redraw();
+      break;
+    case M_VSYNC: if (SDL_RenderSetVSync(s_ren, s_cfg.vsync)) notify("V-Sync changes at the next start."); break;
+    case M_SPRITES: case M_ART:
+      g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
+      g_opt.new_art = s_cfg.new_art;
+      if (menu_is_open() && !s_net) redraw();
+      break;
+    case M_VOLUME: play_riff(RIFF_PICK, s_cfg.volume); break; // to hear how loud it is
+    case M_MUSIC: play_riff(RIFF_PICK, s_cfg.volume * s_cfg.music_volume / 100); break;
+    case M_BIND: case M_DEFAULTS: bind_inputs(); break;
+    case M_SAVE: case M_LOAD: {
+      char slot[4] = {(char)('0' + s_slot), 0};
+      if (id == M_SAVE) notify(save_state(slot) ? "Saved to slot %d" : "Could not save slot %d", s_slot);
+      else {
+        bool ok = load_state(slot);
+        notify(ok ? "Loaded slot %d" : "Slot %d is empty or from another version", s_slot);
+        if (ok && menu_is_open()) menu_close();
+      }
+      break;
+    }
+    case M_RESET: snes_reset(); notify("Reset"); break;
+    case M_QUIT: s_quit = true; break;
+    default: break; // read where it is needed
+  }
+}
+
+// The buttons that closed the menu are not for the game.
+static void closed_by(Uint32 pad, SDL_Scancode key) {
+  config_save(&s_cfg, s_ini);
+  if (s_audio && !s_net) SDL_ClearQueuedAudio(s_audio);
+  for (int p = 0; p < 2; p++)
+    for (int b = 0; b < BTN_COUNT; b++)
+      if ((s_btn[b] >= 0 && pad >> s_btn[b] & 1) || (key && s_key[p][b] == key)) s_ignore[p] |= 0x8000 >> b;
+}
+
+// Controllers in the menu, once per pass of the main loop.
+static void menu_pads(void) {
+  static Uint32 before, since, again;
+  static const struct { int b; MenuInput in; } k[] = {
+    {SDL_CONTROLLER_BUTTON_DPAD_UP, MENU_UP}, {SDL_CONTROLLER_BUTTON_DPAD_DOWN, MENU_DOWN},
+    {SDL_CONTROLLER_BUTTON_DPAD_LEFT, MENU_LEFT}, {SDL_CONTROLLER_BUTTON_DPAD_RIGHT, MENU_RIGHT}, // these four repeat
+    {SDL_CONTROLLER_BUTTON_LEFTSHOULDER, MENU_PREV_TAB}, {SDL_CONTROLLER_BUTTON_RIGHTSHOULDER, MENU_NEXT_TAB},
+    {SDL_CONTROLLER_BUTTON_A, MENU_OK}, {SDL_CONTROLLER_BUTTON_B, MENU_BACK}, {SDL_CONTROLLER_BUTTON_START, MENU_BACK}};
+  const Uint32 sticks = 1u << SDL_CONTROLLER_BUTTON_LEFTSTICK | 1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK;
+  Uint32 held = 0, stick = 0, ticks = SDL_GetTicks();
+  for (int p = 0; p < 2; p++) {
+    if (!s_pad[p]) continue;
+    Uint32 mine = 0;
+    for (int b = 0; b < PAD_COUNT; b++) if (pad_down(p, b)) mine |= 1u << b;
+    int x = SDL_GameControllerGetAxis(s_pad[p], SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(s_pad[p], SDL_CONTROLLER_AXIS_LEFTY);
+    if (abs(x) > 16000 || abs(y) > 16000)
+      stick |= 1u << (abs(x) > abs(y) ? (x < 0 ? k[2].b : k[3].b) : (y < 0 ? k[0].b : k[1].b));
+    if (mine) menu_pad_type(SDL_GameControllerGetType(s_pad[p]));
+    held |= mine;
+  }
+  Uint32 all = held | stick, pressed = all & ~before;
+  before = all;
+  if ((held & sticks) != sticks) since = 0;
+  else if (!since) since = SDL_max(ticks, 1);
+  if (!menu_is_open()) {
+    if (since && SDL_TICKS_PASSED(ticks, since + 500)) { menu_open(s_net); since = 0; }
+    return;
+  }
+  for (int b = 0; b < PAD_COUNT; b++) if ((pressed & held) >> b & 1 && menu_pad_button(pad_name(b))) return;
+  if (pressed) again = ticks + 380;
+  bool repeat = !pressed && SDL_TICKS_PASSED(ticks, again);
+  if (repeat) again = ticks + 70;
+  for (int i = 0; i < (int)SDL_arraysize(k) && menu_is_open(); i++)
+    if ((pressed | (repeat && i < 4 ? all : 0)) >> k[i].b & 1) menu_input(k[i].in);
+  if (!menu_is_open()) closed_by(pressed, 0);
+}
+
+// ---- main ------------------------------------------------------------------------------------
+// The moment an in-between picture stands for. Displays show pictures at even distances, but
+// a pass of the main loop starts sooner or later, depending on the work of the one before.
+// While the passes keep pace with the display, this clock advances by one refresh at a time
+// and only drifts towards the real one; otherwise it is the real one.
+static double display_clock(double now, double refresh) {
+  static double clock, last, average;
+  average += (SDL_min(now - last, 0.1) - average) * 0.05;
+  last = now;
+  if (fabs(average - refresh) > refresh * 0.1) return clock = now;
+  double error = now - (clock + refresh); // one late pass is made up for by the next, which is early
+  if (fabs(error) > refresh * 1.5) return clock = now;
+  return clock += refresh + error * 0.05;
+}
 
 static void net_ended(NetState s) {
   notify(s == NET_LOST ? "Connection lost" : s == NET_DESYNC ? "The two games no longer match, session ended"
@@ -292,10 +550,10 @@ int main(int argc, char **argv) {
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER)) return fail(SDL_GetError());
   }
   find_data_dir();
-  char ini[1100], err[1500];
-  snprintf(ini, sizeof ini, "%sbikermice.ini", s_dir);
+  char err[1500];
+  snprintf(s_ini, sizeof s_ini, "%sbikermice.ini", s_dir);
   config_defaults(&s_cfg);
-  if (!config_load(&s_cfg, ini)) config_save(&s_cfg, ini);
+  if (!config_load(&s_cfg, s_ini)) config_save(&s_cfg, s_ini);
 
   u32 size = 0;
   s_info = find_rom(rom_arg, &size, err, sizeof err);
@@ -311,16 +569,21 @@ int main(int argc, char **argv) {
   g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
   g_opt.new_art = s_cfg.new_art;
 
-  SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, s_cfg.smooth ? "linear" : "nearest");
   s_win = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 768, 672,
                            SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (s_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
   if (!s_win) return fail(SDL_GetError());
   if (!s_cfg.fullscreen) { fit_window(); SDL_SetWindowPosition(s_win, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED); }
+  SDL_SetHint(SDL_HINT_RENDER_DRIVER, "direct3d11"); // takes large pictures twice as fast as SDL's first choice; others follow if it is missing
   s_ren = SDL_CreateRenderer(s_win, -1, s_cfg.vsync ? SDL_RENDERER_PRESENTVSYNC : 0);
   if (!s_ren) s_ren = SDL_CreateRenderer(s_win, -1, SDL_RENDERER_SOFTWARE);
   if (!s_ren) return fail(SDL_GetError());
   s_tex = SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_RGB888, SDL_TEXTUREACCESS_STREAMING, MAX_W, MAX_H);
-  if (!s_tex) return fail(SDL_GetError());
+  s_menu_tex = SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, MENU_W, MENU_H);
+  if (!s_tex || !s_menu_tex) return fail(SDL_GetError());
+  SDL_SetTextureBlendMode(s_menu_tex, SDL_BLENDMODE_BLEND);
+  SDL_SetTextureScaleMode(s_menu_tex, SDL_ScaleModeNearest);
+  menu_init(&(MenuHost){&s_cfg, &s_slot, apply, slot_used, menu_sound});
+  if (s_cfg.menu_hint && !test_frames) s_hint_until = SDL_GetTicks() + 7000;
   SDL_AudioSpec want = {.freq = OUT_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 512};
   s_audio = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
   if (s_audio) SDL_PauseAudioDevice(s_audio, 0);
@@ -343,42 +606,41 @@ int main(int argc, char **argv) {
   const double fps = s_info->pal ? 21281370.0 / (1364 * 312) : 21477272.0 / (1364 * 262 - 2);
   const double freq = (double)SDL_GetPerformanceFrequency();
   double due = SDL_GetPerformanceCounter() / freq;
-  bool quit = false, paused = false, step = false;
-  for (int shown = 0; !quit;) {
+  bool paused = false, step = false;
+  for (int shown = 0; !s_quit;) {
     SDL_Event e;
     while (SDL_PollEvent(&e)) {
-      if (e.type == SDL_QUIT) quit = true;
+      if (e.type == SDL_QUIT) s_quit = true;
       else if (e.type == SDL_CONTROLLERDEVICEADDED) pad_added(e.cdevice.which);
       else if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_removed(e.cdevice.which);
       else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
         SDL_Keycode k = e.key.keysym.sym;
         Uint16 mod = e.key.keysym.mod;
-        char slot[4] = {(char)('0' + s_slot), 0};
         bool solo = !s_net; // these would tear an online session apart
-        if (k == SDLK_ESCAPE) quit = true;
-        else if (k == SDLK_F11 || (k == SDLK_RETURN && (mod & KMOD_ALT))) {
-          s_cfg.fullscreen = !s_cfg.fullscreen;
-          SDL_SetWindowFullscreen(s_win, s_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0);
-        }
+        if (menu_is_open() && menu_key(k, mod)) { if (!menu_is_open()) closed_by(0, e.key.keysym.scancode); }
+        else if (k == SDLK_ESCAPE) s_quit = true;
+        else if (k == SDLK_F1) menu_open(s_net);
+        else if (k == SDLK_F11 || (k == SDLK_RETURN && (mod & KMOD_ALT))) { s_cfg.fullscreen = !s_cfg.fullscreen; apply(M_FULLSCREEN); }
         else if (k == SDLK_F4) { s_cfg.interpolate = !s_cfg.interpolate; notify("Motion interpolation %s", s_cfg.interpolate ? "on" : "off"); }
-        else if (k == SDLK_F6) { g_opt.new_art = s_cfg.new_art = !s_cfg.new_art; notify("New artwork %s", s_cfg.new_art ? "on" : "off"); }
+        else if (k == SDLK_F6) { s_cfg.new_art = !s_cfg.new_art; apply(M_ART); notify("New artwork %s", s_cfg.new_art ? "on" : "off"); }
+        else if (k == SDLK_F8) { s_cfg.smooth = (s_cfg.smooth + 1) % LOOKS; notify("Picture style: %s", g_look_names[s_cfg.smooth]); }
         else if (!solo) {}
-        else if (k == SDLK_F5) notify(save_state(slot) ? "Saved to slot %d" : "Could not save slot %d", s_slot);
-        else if (k == SDLK_F7) notify(load_state(slot) ? "Loaded slot %d" : "Slot %d is empty or from another version", s_slot);
+        else if (k == SDLK_F5) apply(M_SAVE);
+        else if (k == SDLK_F7) apply(M_LOAD);
         else if (k >= SDLK_0 && k <= SDLK_9) { s_slot = k - SDLK_0; notify("State slot %d", s_slot); }
         else if (k == SDLK_F2) {
           bool wide = g_opt.extra > 0;
           strcpy(s_cfg.aspect, wide ? "4:3" : "16:9");
-          apply_aspect();
-          if (!s_cfg.fullscreen) fit_window();
+          apply(M_ASPECT);
           notify("Aspect ratio %s", s_cfg.aspect);
         }
-        else if (k == SDLK_F3) { g_opt.no_sprite_limit = s_cfg.no_sprite_limit = !s_cfg.no_sprite_limit; notify("Sprite limit %s", s_cfg.no_sprite_limit ? "off" : "on"); }
+        else if (k == SDLK_F3) { s_cfg.no_sprite_limit = !s_cfg.no_sprite_limit; apply(M_SPRITES); notify("Sprite limit %s", s_cfg.no_sprite_limit ? "off" : "on"); }
         else if (k == SDLK_p) { paused = !paused; notify(paused ? "Paused" : "Resumed"); }
         else if (k == SDLK_o && paused) step = true;
-        else if (k == SDLK_r && (mod & KMOD_CTRL)) { snes_reset(); notify("Reset"); }
+        else if (k == SDLK_r && (mod & KMOD_CTRL)) apply(M_RESET);
       }
     }
+    menu_pads();
     const Uint8 *keys = SDL_GetKeyboardState(NULL);
     if (s_title_until && SDL_TICKS_PASSED(SDL_GetTicks(), s_title_until)) { s_title_until = 0; SDL_SetWindowTitle(s_win, TITLE); }
 
@@ -393,7 +655,7 @@ int main(int argc, char **argv) {
     int speed = !s_net && keys[SDL_SCANCODE_TAB] ? s_cfg.fast_forward : 1;
     g_opt.interpolate = s_cfg.interpolate && refresh > fps * 1.1;
 
-    if (paused && !step) {
+    if ((paused && !step) || (menu_is_open() && !s_net)) {
       SDL_Delay(8);
       due = SDL_GetPerformanceCounter() / freq;
     } else if (!s_net && keys[SDL_SCANCODE_BACKSPACE] && s_ring_len) {
@@ -408,6 +670,7 @@ int main(int argc, char **argv) {
         now = SDL_GetPerformanceCounter() / freq;
         if (now < due) now = due;
       }
+      if (g_opt.interpolate) now = display_clock(now, 1.0 / refresh);
       if (due < now - 0.1) due = now; // after a hiccup, do not try to catch up
       for (int k = 0; k < 4 && due <= now; k++) {
         if (s_net) {
@@ -420,16 +683,16 @@ int main(int argc, char **argv) {
         }
       }
       if (s_net) net_poll();
-      if (g_opt.interpolate && speed == 1 && !step) ppu_interpolate(1 - (due - SDL_GetPerformanceCounter() / freq) / period);
+      if (g_opt.interpolate && speed == 1 && !step) ppu_interpolate(1 - (due - now) / period);
       if (g_opt.interpolate && spinning) SDL_Delay(1);
       step = false;
     }
     present();
-    if (test_frames && ++shown >= test_frames) quit = true;
+    if (test_frames && ++shown >= test_frames) s_quit = true;
   }
   if (s_cfg.auto_resume && !test_frames && !was_online) save_state("auto");
   net_close();
-  config_save(&s_cfg, ini);
+  config_save(&s_cfg, s_ini);
   SDL_Quit();
   return 0;
 }

@@ -2,6 +2,14 @@
 
 Newest first. The version is in `VERSION`.
 
+## Next version
+- Settings menu inside the game: F1, or hold L3 + R3. Picture, sound, the keys of both players, the buttons of the
+  controllers, save states, restart and quit. Changes show at once and are kept.
+- New picture styles, in the menu or with F8: rounded edges, and the glow and lines of a 90s television, either flat or
+  stronger and with curved glass.
+- The triggers of a controller can be used as buttons.
+- Smooth motion is even: every picture in between shows the moment at which the display shows it.
+
 ## 0.0.3 - scenery and a garage
 - Widescreen: no more plain dark ground beside the city, cave and pipe tracks. The city goes on with its own
   pavement and buildings, more towers stand below the pipes, and the caves have a floor far below.

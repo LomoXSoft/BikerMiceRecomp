@@ -1,0 +1,588 @@
+#include "menu.h"
+#include <math.h>
+#include <stddef.h>
+#include <stdio.h>
+#include <string.h>
+#include "font.h"
+
+typedef enum { K_BOOL, K_INT, K_ASPECT, K_LOOK, K_SLOT, K_DEVICE, K_BIND, K_ACTION } Kind;
+typedef struct {
+  MenuId id;
+  Kind kind;
+  const char *label, *help;
+  size_t ofs;           // in Config, for K_BOOL and K_INT
+  const char *off, *on; // K_BOOL
+  int lo, hi, step;     // K_INT
+  const char *format;
+  int button;           // K_BIND
+} Item;
+#define SWITCH(id, field, label, off, on, help) {id, K_BOOL, label, help, offsetof(Config, field), off, on, 0, 0, 0, NULL, 0}
+#define NUMBER(id, field, label, lo, hi, step, format, help) {id, K_INT, label, help, offsetof(Config, field), NULL, NULL, lo, hi, step, format, 0}
+#define OTHER(id, kind, label, help) {id, kind, label, help, 0, NULL, NULL, 0, 0, 0, NULL, 0}
+#define BUTTON(b, label) {M_BIND, K_BIND, label, NULL, 0, NULL, NULL, 0, 0, 0, NULL, b}
+
+static const Item k_picture[] = {
+  SWITCH(M_FULLSCREEN, fullscreen, "Display", "Window", "Fullscreen", NULL),
+  NUMBER(M_WINDOW, window_scale, "Window size", 1, 10, 1, "%dx", NULL),
+  OTHER(M_ASPECT, K_ASPECT, "Aspect ratio", "Wide formats show more of the track."),
+  SWITCH(M_PIXELS, square_pixels, "Pixel shape", "As on a TV", "Square", NULL),
+  OTHER(M_LOOK, K_LOOK, "Picture style", NULL),
+  SWITCH(M_INTEGER, integer_scale, "Whole-number scaling", "Off", "On", "Every pixel the same size, with a border."),
+  SWITCH(M_VSYNC, vsync, "V-Sync", "Off", "On", NULL),
+  SWITCH(M_INTERPOLATE, interpolate, "Smooth motion", "Off", "On", "Extra pictures on displays of 75 Hz and more.\nAdds one frame of delay."),
+  SWITCH(M_SPRITES, no_sprite_limit, "Sprite flicker", "As on the console", "Reduced", NULL),
+  SWITCH(M_ART, new_art, "New artwork", "Off", "On", "A whole garage around the shop, in wide\nformats with one player."),
+};
+static const Item k_sound[] = {
+  NUMBER(M_VOLUME, volume, "Volume", 0, 100, 5, "%d", NULL),
+  NUMBER(M_MUSIC, music_volume, "Replacement music", 0, 200, 5, "%d", "For your own files in the music folder,\nrelative to the game's sound."),
+  SWITCH(M_GUITAR, menu_sound, "Menu guitar", "Off", "On", "Riffs while you are in here."),
+};
+static const Item k_controls[] = {
+  OTHER(M_DEVICE, K_DEVICE, "Device", "Both controllers use the same buttons."),
+  BUTTON(BTN_UP, "Up"), BUTTON(BTN_DOWN, "Down"), BUTTON(BTN_LEFT, "Left"), BUTTON(BTN_RIGHT, "Right"),
+  BUTTON(BTN_B, "Button B"), BUTTON(BTN_A, "Button A"), BUTTON(BTN_Y, "Button Y"), BUTTON(BTN_X, "Button X"), BUTTON(BTN_L, "Button L"), BUTTON(BTN_R, "Button R"),
+  BUTTON(BTN_START, "Start"), BUTTON(BTN_SELECT, "Select"),
+  OTHER(M_DEFAULTS, K_ACTION, "Restore defaults", "For the device chosen above."),
+};
+static const Item k_game[] = {
+  OTHER(M_CONTINUE, K_ACTION, "Back to the game", "Crank it up and ride."),
+  OTHER(M_SAVE, K_SLOT, "Save state", "Left and right choose the slot."),
+  OTHER(M_LOAD, K_SLOT, "Load state", "Left and right choose the slot."),
+  SWITCH(M_RESUME, auto_resume, "Continue at next start", "Off", "On", "Saves when you quit and goes on from there."),
+  SWITCH(M_HINT, menu_hint, "Hint at the start", "Off", "On", "How to open this menu, for a few seconds."),
+  OTHER(M_RESET, K_ACTION, "Restart the console", "Goes back to the title. Saved states stay."),
+  OTHER(M_QUIT, K_ACTION, "Quit", "Leaving the band already?"),
+};
+#define TAB(name, items) {name, items, sizeof items / sizeof *items}
+static const struct { const char *name; const Item *items; int count; } k_tabs[] = {
+  TAB("PICTURE", k_picture), TAB("SOUND", k_sound), TAB("CONTROLS", k_controls), TAB("GAME", k_game)};
+enum { TABS = sizeof k_tabs / sizeof *k_tabs, WAIT_MS = 6000 };
+static const char *const k_aspects[] = {"4:3", "16:10", "16:9", "21:9"};
+const char *const g_look_names[LOOKS] = {"Sharp", "Smooth", "Rounded edges", "90s TV", "90s TV, curved"};
+static const char *const k_look_help[LOOKS] = {
+  "Every pixel of the console, clean and square.", "Pixels that blend into each other.",
+  "Steps become lines, a bit like a cartoon.", "The glow and the lines of a picture tube.",
+  "Curved glass, stronger lines and more glow."};
+static const char *const k_devices[] = {"Keyboard, player 1", "Keyboard, player 2", "Controllers"};
+
+static MenuHost s_host;
+static bool s_open, s_online, s_waiting;
+static int s_tab, s_sel[TABS], s_device = 2;
+static Uint32 s_wait_until, s_opened, s_moved;
+static const Item *s_sure; // an action that asks for a second press
+static char s_message[128];
+static int s_style;        // names of buttons: 0 Xbox, 1 PlayStation, 2 Nintendo
+static bool s_by_pad;      // the last input came from a controller
+
+static const Item *selected(void) { return &k_tabs[s_tab].items[s_sel[s_tab]]; }
+
+static bool locked(const Item *it) {
+  switch (it->id) {
+    case M_WINDOW: return s_host.cfg->fullscreen;
+    case M_ASPECT: case M_PIXELS: case M_SPRITES: case M_SAVE: case M_LOAD: case M_RESET: return s_online;
+    default: return false;
+  }
+}
+
+void menu_init(const MenuHost *host) { s_host = *host; }
+bool menu_is_open(void) { return s_open; }
+void menu_message(const char *text) { snprintf(s_message, sizeof s_message, "%s", text); }
+void menu_open(bool online) {
+  s_open = true;
+  s_online = online;
+  s_waiting = false;
+  s_sure = NULL;
+  s_message[0] = 0;
+  s_opened = s_moved = SDL_GetTicks();
+  s_host.sound(RIFF_OPEN);
+}
+void menu_close(void) {
+  s_open = s_waiting = false;
+}
+
+void menu_pad_type(SDL_GameControllerType type) {
+  s_by_pad = true;
+  switch (type) {
+    case SDL_CONTROLLER_TYPE_PS3: case SDL_CONTROLLER_TYPE_PS4: case SDL_CONTROLLER_TYPE_PS5: s_style = 1; break;
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO: case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+    case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT: case SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_JOYCON_PAIR: s_style = 2; break;
+    default: s_style = 0;
+  }
+}
+
+// ---- controls ----------------------------------------------------------------------------
+static char *binding(int device, int button) {
+  return device == 2 ? s_host.cfg->pad[button] : s_host.cfg->key[device][button];
+}
+
+static const char *button_name(const char *name) {
+  static const char *const k[][4] = {
+    {"a", "A", "Cross", "A"}, {"b", "B", "Circle", "B"}, {"x", "X", "Square", "X"}, {"y", "Y", "Triangle", "Y"},
+    {"back", "Back", "Share", "Minus"}, {"start", "Start", "Options", "Plus"}, {"guide", "Guide", "PS", "Home"},
+    {"leftshoulder", "LB", "L1", "L"}, {"rightshoulder", "RB", "R1", "R"},
+    {"lefttrigger", "LT", "L2", "ZL"}, {"righttrigger", "RT", "R2", "ZR"}, {"leftstick", "L3", "L3", "L3"}, {"rightstick", "R3", "R3", "R3"},
+    {"dpup", "D-pad up", "D-pad up", "D-pad up"}, {"dpdown", "D-pad down", "D-pad down", "D-pad down"},
+    {"dpleft", "D-pad left", "D-pad left", "D-pad left"}, {"dpright", "D-pad right", "D-pad right", "D-pad right"}};
+  for (size_t i = 0; i < sizeof k / sizeof *k; i++) if (!strcmp(name, k[i][0])) return k[i][1 + s_style];
+  return name;
+}
+
+// The new key or button. Whatever used it before gets the old one in exchange.
+static void bind_to(const char *name) {
+  int button = selected()->button;
+  char old[32], *mine = binding(s_device, button);
+  snprintf(old, sizeof old, "%s", mine);
+  for (int d = s_device == 2 ? 2 : 0; d < (s_device == 2 ? 3 : 2); d++)
+    for (int b = 0; b < BTN_COUNT; b++)
+      if (!SDL_strcasecmp(binding(d, b), name)) snprintf(binding(d, b), 32, "%s", old);
+  snprintf(mine, 32, "%s", name);
+  s_waiting = false;
+  s_host.apply(M_BIND);
+}
+
+// Keys that already do something else while playing.
+static bool reserved(SDL_Keycode k) {
+  return (k >= SDLK_F1 && k <= SDLK_F12) || (k >= SDLK_0 && k <= SDLK_9) || k == SDLK_p || k == SDLK_o || k == SDLK_TAB
+      || k == SDLK_BACKSPACE;
+}
+
+bool menu_pad_button(const char *name) {
+  if (!s_waiting) return false;
+  if (s_device == 2) bind_to(name);
+  else if (!strcmp(name, "b")) s_waiting = false;
+  return true;
+}
+
+static void restore_defaults(void) {
+  static Config d;
+  config_defaults(&d);
+  if (s_device == 2) memcpy(s_host.cfg->pad, d.pad, sizeof d.pad);
+  else memcpy(s_host.cfg->key[s_device], d.key[s_device], sizeof d.key[0]);
+  // a key of the defaults may have moved to the other player
+  if (s_device < 2)
+    for (int b = 0; b < BTN_COUNT; b++)
+      for (int o = 0; o < BTN_COUNT; o++) {
+        char *other = s_host.cfg->key[!s_device][o];
+        if (*other && !SDL_strcasecmp(other, d.key[s_device][b])) *other = 0;
+      }
+  menu_message("Restored.");
+  s_host.apply(M_DEFAULTS);
+}
+
+// ---- input -------------------------------------------------------------------------------
+static int step_to(int v, int dir, int lo, int hi, int step, bool around) {
+  v += dir * step;
+  if (around) return v > hi ? lo : v < lo ? hi : v;
+  return SDL_clamp(v, lo, hi);
+}
+
+// dir is -1 or 1 for left and right; "around" when the confirm button steps through the values.
+static void change(const Item *it, int dir, bool around) {
+  char *field = (char *)s_host.cfg + it->ofs;
+  switch (it->kind) {
+    case K_BOOL: *(bool *)field = !*(bool *)field; break;
+    case K_INT: {
+      int before = *(int *)field;
+      *(int *)field = step_to(before, dir, it->lo, it->hi, it->step, around);
+      if (*(int *)field == before) return;
+      break;
+    }
+    case K_ASPECT: {
+      enum { N = sizeof k_aspects / sizeof *k_aspects };
+      int i = 0;
+      while (i < N && strcmp(k_aspects[i], s_host.cfg->aspect)) i++;
+      i = i == N ? 0 : step_to(i, dir, 0, N - 1, 1, true); // the file may name another one
+      snprintf(s_host.cfg->aspect, sizeof s_host.cfg->aspect, "%s", k_aspects[i]);
+      break;
+    }
+    case K_LOOK: s_host.cfg->smooth = step_to(s_host.cfg->smooth, dir, 0, LOOKS - 1, 1, true); break;
+    case K_SLOT: *s_host.slot = step_to(*s_host.slot, dir, 0, 9, 1, true); return;
+    case K_DEVICE: s_device = step_to(s_device, dir, 0, 2, 1, true); return;
+    default: return;
+  }
+  s_host.apply(it->id);
+}
+
+static void confirm(const Item *it) {
+  if (it->kind == K_BIND) {
+    s_waiting = true;
+    s_wait_until = SDL_GetTicks() + WAIT_MS;
+  } else if (it->id == M_DEFAULTS) restore_defaults();
+  else if (it->id == M_CONTINUE) menu_close();
+  else if (it->id == M_RESET || it->id == M_QUIT) {
+    if (s_sure != it) { s_sure = it; return; }
+    menu_close();
+    s_host.apply(it->id);
+  } else if (it->kind == K_SLOT) s_host.apply(it->id);
+  else change(it, 1, true);
+}
+
+void menu_input(MenuInput in) {
+  if (s_waiting) return;
+  const Item *it = selected();
+  int n = k_tabs[s_tab].count, *sel = &s_sel[s_tab];
+  s_message[0] = 0;
+  if (in != MENU_OK) s_sure = NULL;
+  if (in <= MENU_DOWN || in >= MENU_PREV_TAB) s_moved = SDL_GetTicks();
+  if (it->kind != K_INT || in <= MENU_DOWN) s_host.sound(in <= MENU_DOWN ? RIFF_MOVE : RIFF_PICK); // volumes are heard when they change
+  switch (in) {
+    case MENU_UP: *sel = (*sel + n - 1) % n; break;
+    case MENU_DOWN: *sel = (*sel + 1) % n; break;
+    case MENU_PREV_TAB: s_tab = (s_tab + TABS - 1) % TABS; break;
+    case MENU_NEXT_TAB: s_tab = (s_tab + 1) % TABS; break;
+    case MENU_BACK: menu_close(); break;
+    case MENU_LEFT: case MENU_RIGHT: case MENU_OK:
+      if (locked(it)) menu_message(it->id == M_WINDOW ? "Only for the window." : "Not during an online game.");
+      else if (in == MENU_OK) confirm(it);
+      else change(it, in == MENU_LEFT ? -1 : 1, false);
+  }
+}
+
+bool menu_key(SDL_Keycode key, Uint16 mod) {
+  s_by_pad = false;
+  if (s_waiting) {
+    if (key == SDLK_ESCAPE || key == SDLK_F1) s_waiting = false;
+    else if (s_device != 2) {
+      const char *name = SDL_GetKeyName(key);
+      if (reserved(key)) menu_message("That key already does something else.");
+      else if (*name && strlen(name) < 32) { s_message[0] = 0; bind_to(name); }
+    }
+    return true;
+  }
+  if (key == SDLK_RETURN && (mod & KMOD_ALT)) return false;
+  switch (key) {
+    case SDLK_UP: menu_input(MENU_UP); break;
+    case SDLK_DOWN: menu_input(MENU_DOWN); break;
+    case SDLK_LEFT: menu_input(MENU_LEFT); break;
+    case SDLK_RIGHT: menu_input(MENU_RIGHT); break;
+    case SDLK_RETURN: case SDLK_KP_ENTER: case SDLK_SPACE: menu_input(MENU_OK); break;
+    case SDLK_ESCAPE: case SDLK_F1: menu_input(MENU_BACK); break;
+    case SDLK_PAGEUP: menu_input(MENU_PREV_TAB); break;
+    case SDLK_PAGEDOWN: menu_input(MENU_NEXT_TAB); break;
+    case SDLK_TAB: menu_input(mod & KMOD_SHIFT ? MENU_PREV_TAB : MENU_NEXT_TAB); break;
+    default: return !(key >= SDLK_F2 && key <= SDLK_F12);
+  }
+  return true;
+}
+
+// ---- drawing -----------------------------------------------------------------------------
+// The look is that of the game's world, all of it drawn here: a garage wall in a steel frame,
+// kerbs like those of the tracks, tyre marks, and a wheel that shows where you are.
+static Uint32 *s_px;
+enum { C_SHADOW = 0xff48104c, C_STEEL = 0xff8890a8, C_STEEL_LIGHT = 0xffd8e0f0, C_STEEL_DARK = 0xff383c54, C_TYRE = 0xff181420,
+       C_ROAD = 0xff50485c, C_GOLD = 0xfff8b828, C_RED = 0xffc82020 };
+// letters shine from top to bottom
+typedef const Uint32 Ink[8];
+static Ink k_white = {0xffffffff, 0xffffffff, 0xffffffff, 0xfff8ecff, 0xfff0d4fc, 0xffe8bcf4, 0xffe0a8ec, 0xffd898e4};
+static Ink k_gold = {0xfff8f090, 0xfff8e868, 0xfff8d840, 0xfff8c030, 0xfff8a828, 0xfff89020, 0xfff07818, 0xffe86818};
+static Ink k_plain = {0xffc8bcd4, 0xffc8bcd4, 0xffc4b4d0, 0xffbcaccc, 0xffb4a0c4, 0xffac98bc, 0xffa890b8, 0xffa088b0};
+static Ink k_dim = {0xff70647c, 0xff70647c, 0xff70647c, 0xff686074, 0xff686074, 0xff60586c, 0xff60586c, 0xff585064};
+
+static void box(int x, int y, int w, int h, Uint32 c) {
+  for (int j = SDL_max(y, 0); j < SDL_min(y + h, MENU_H); j++)
+    for (int i = SDL_max(x, 0); i < SDL_min(x + w, MENU_W); i++) s_px[j * MENU_W + i] = c;
+}
+
+static Uint32 mix(Uint32 a, Uint32 b, int t) { // t of 256, colours only
+  Uint32 c = 0xff000000;
+  for (int k = 0; k < 24; k += 8) c |= (Uint32)(((int)(a >> k & 255) * (256 - t) + (int)(b >> k & 255) * t) >> 8) << k;
+  return c;
+}
+
+// The next letter of a UTF-8 text as a place in the font.
+static int letter(const char **s) {
+  static const char extra[] = FONT_EXTRA;
+  const char *t = *s;
+  int n = 1;
+  while ((t[n] & 0xc0) == 0x80) n++;
+  *s += n;
+  if (n == 1) return *t >= 32 && *t < 127 ? *t - 32 : '?' - 32;
+  for (int i = 0; n == 2 && extra[i * 2]; i++) if (!memcmp(extra + i * 2, t, 2)) return 95 + i;
+  return '?' - 32;
+}
+static bool dot(int g, int x, int y) { return k_font[g / FONT_ROW][y][g % FONT_ROW * 6 + x] == '#'; }
+static int letter_width(int g) {
+  if (!g) return 3;
+  for (int x = 4; x > 0; x--) for (int y = 0; y < 8; y++) if (dot(g, x, y)) return x + 1;
+  return 1;
+}
+static int text_width(const char *s) {
+  int w = 0;
+  while (*s) w += letter_width(letter(&s)) + 1;
+  return w ? w - 1 : 0;
+}
+static int text(int x, int y, const char *s, Ink ink) {
+  while (*s) {
+    int g = letter(&s), w = letter_width(g);
+    for (int pass = 0; pass < 2; pass++) // the shadow first
+      for (int j = 0; j < 8; j++) for (int i = 0; i < w; i++) if (dot(g, i, j)) box(x + i + !pass, y + j + !pass, 1, 1, pass ? ink[j] : C_SHADOW);
+    x += w + 1;
+  }
+  return x;
+}
+static void text_middle(int y, const char *s, Ink ink) { text((MENU_W - text_width(s)) / 2, y, s, ink); }
+
+static void title(int x, int y, const char *s) { // twice the size and leaning forward
+  for (int pass = 0; pass < 2; pass++) {
+    int at = x;
+    for (const char *t = s; *t;) {
+      int g = letter(&t), w = letter_width(g);
+      for (int j = 0; j < 14; j++)
+        for (int i = 0; i < w; i++)
+          if (dot(g, i, j / 2)) {
+            int px = at + i * 2 + (13 - j) / 3;
+            if (pass) box(px, y + j, 3, 1, k_gold[j / 2]);
+            else box(px - 1, y + j - 1, 6, 4, C_SHADOW);
+          }
+      at += w * 2 + 4;
+    }
+  }
+}
+
+static int cap(int x, int y, const char *s) { // a key or button
+  int w = text_width(s);
+  box(x, y - 2, w + 6, 11, C_STEEL);
+  box(x + 1, y - 1, w + 4, 9, C_STEEL_DARK);
+  text(x + 3, y, s, k_white);
+  return x + w + 6 + 3;
+}
+
+static void kerb(int y) { // the striped edge of the tracks
+  static const Uint32 stripe[] = {0xfff0e8f0, 0xffb040c0, 0xfff0e8f0, 0xfff8a028};
+  for (int j = 0; j < 4; j++) for (int x = 6; x < MENU_W - 6; x++) s_px[(y + j) * MENU_W + x] = mix(stripe[(x + j) / 6 % 4], 0, j * 28);
+}
+
+// A shape with an outline, turned by some angle, sprayed over what is there (strength of 256).
+static void shape(const float (*p)[2], int n, float ox, float oy, float angle, float size, Uint32 fill, Uint32 line, int strength) {
+  float q[32][2], c = cosf(angle) * size, s = sinf(angle) * size, x0 = 1e9f, x1 = -1e9f, y0 = 1e9f, y1 = -1e9f;
+  for (int i = 0; i < n; i++) {
+    q[i][0] = ox + p[i][0] * c - p[i][1] * s;
+    q[i][1] = oy + p[i][0] * s + p[i][1] * c;
+    x0 = fminf(x0, q[i][0]); x1 = fmaxf(x1, q[i][0]); y0 = fminf(y0, q[i][1]); y1 = fmaxf(y1, q[i][1]);
+  }
+  for (int y = SDL_max((int)y0 - 2, 0); y < SDL_min(y1 + 3, MENU_H); y++)
+    for (int x = SDL_max((int)x0 - 2, 0); x < SDL_min(x1 + 3, MENU_W); x++) {
+      bool in = false;
+      float near = 1e9f;
+      for (int i = 0, j = n - 1; i < n; j = i++) {
+        float ax = q[i][0], ay = q[i][1], bx = q[j][0] - ax, by = q[j][1] - ay;
+        if ((ay > y) != (q[j][1] > y) && x < bx * (y - ay) / by + ax) in = !in;
+        float t = SDL_clamp(((x - ax) * bx + (y - ay) * by) / (bx * bx + by * by + 1e-6f), 0, 1);
+        near = fminf(near, hypotf(x - ax - t * bx, y - ay - t * by));
+      }
+      Uint32 *to = &s_px[y * MENU_W + x];
+      if (near < 1.1f) *to = mix(*to, line, strength);
+      else if (in && fill) *to = mix(*to, fill, strength);
+    }
+}
+
+static void guitar(float x, float y, float angle, float size, int strength) { // a flying V
+  static const float body[][2] = {{0, -13}, {8, -10}, {11, 0}, {29, 40}, {18, 45}, {0, 13}, {-18, 45}, {-29, 40}, {-11, 0}, {-8, -10}};
+  static const float neck[][2] = {{-2.6f, -66}, {2.6f, -66}, {2.9f, -8}, {-2.9f, -8}};
+  static const float head[][2] = {{-3, -65}, {-8, -76}, {1, -92}, {7, -74}, {3, -65}};
+  static const float pickup[][2] = {{-6, -1.6f}, {6, -1.6f}, {6, 1.6f}, {-6, 1.6f}};
+  float c = cosf(angle) * size, s = sinf(angle) * size;
+  shape(body, 10, x, y, angle, size, 0xf02060, 0xf8f0ff, strength);
+  shape(head, 5, x, y, angle, size, 0xf02060, 0xf8f0ff, strength);
+  shape(neck, 4, x, y, angle, size, 0x402030, 0xf8b828, strength);
+  for (int i = 0; i < 2; i++) shape(pickup, 4, x - (-4 + i * 9) * s, y + (-4 + i * 9) * c, angle, size, 0x181018, 0xf8e868, strength);
+}
+
+static void bolt(int x, int y) {
+  box(x + 1, y, 3, 5, C_STEEL);
+  box(x, y + 1, 5, 3, C_STEEL);
+  box(x + 1, y + 1, 2, 2, C_STEEL_LIGHT);
+  box(x + 1, y + 4, 3, 1, C_STEEL_DARK);
+  box(x + 4, y + 1, 1, 3, C_STEEL_DARK);
+}
+
+static void wall(void) {
+  for (int y = 0; y < MENU_H; y++)
+    for (int x = 0; x < MENU_W; x++) {
+      int course = y / 8, at = x + course % 2 * 8, brick = at / 16 + course * 37;
+      bool gap = y % 8 == 7 || at % 16 == 15;
+      Uint32 c = gap ? 0x100a1c : mix(0x2c1838, 0x3c2040, brick * 73 % 256);
+      if (!gap && (y % 8 == 0 || at % 16 == 0)) c = mix(c, 0x60406c, 70);
+      s_px[y * MENU_W + x] = (mix(c, 0x08041c, y * 150 / MENU_H) & 0xffffff) | 0xf0000000; // darker towards the floor
+    }
+  for (int y = 100; y < MENU_H; y++) // dots like those of a printed comic, growing towards the floor
+    for (int x = 0; x < MENU_W; x++) {
+      int i = (x + y) % 8 - 4, j = (x - y + 800) % 8 - 4;
+      if ((i * i + j * j) * 130 < (y - 100) * 11) { Uint32 *to = &s_px[y * MENU_W + x]; *to = mix(*to, 0x7828a0, 90) & 0xf0ffffff; }
+    }
+  guitar(172, 134, .95f, .95f, 36); // faint: the text over it comes first
+  float burst[28][2]; // behind the title
+  for (int i = 0; i < 28; i++) {
+    float r = i % 2 ? .74f : 1 + .12f * (i * 5 % 7) / 7, a = i * 6.2832f / 28 + .1f;
+    burst[i][0] = cosf(a) * r * 72;
+    burst[i][1] = sinf(a) * r * 15;
+  }
+  shape(burst, 28, 74, 23, -.05f, 1, 0x20b8c0, 0x100818, 256);
+  shape(burst, 28, 71, 20, -.05f, .93f, 0xe01880, 0xf8f0ff, 256);
+  for (int j = 0; j < 12; j++) box(6, 31 + j, MENU_W - 12, 1, 0xf0180c28); // behind the names of the pages
+  for (int i = 0; i < 6; i++) { // the frame
+    Uint32 c = i == 0 || i == 5 ? C_STEEL_DARK : i == 1 ? C_STEEL_LIGHT : C_STEEL;
+    box(i, i, MENU_W - 2 * i, 1, c);
+    box(i, i, 1, MENU_H - 2 * i, c);
+    c = i == 0 || i == 5 ? C_STEEL_DARK : mix(C_STEEL, C_STEEL_DARK, 100);
+    box(i, MENU_H - 1 - i, MENU_W - 2 * i, 1, c);
+    box(MENU_W - 1 - i, i, 1, MENU_H - 2 * i, c);
+  }
+  for (int i = 0; i < 4; i++) bolt(i % 2 ? MENU_W - 9 : 4, i / 2 ? MENU_H - 9 : 4);
+}
+
+// The flag of the finish, waving in the corner and fading towards the title.
+static void flag(void) {
+  enum { X = 150, Y = 10, W = 90, H = 18, SQUARE = 6 };
+  double t = SDL_GetTicks() % 1000000 / 260.0;
+  for (int x = 0; x < W; x++) {
+    double wave = sin(x / 11.0 - t);
+    int dy = (int)lround(wave * 2.4 * x / W), light = (int)(200 + 56 * cos(x / 11.0 - t)), strong = x * 256 / W;
+    for (int y = 0; y < H; y++) {
+      Uint32 *to = &s_px[(Y + y + dy) * MENU_W + X + x], c = (x / SQUARE + y / SQUARE) % 2 ? 0xf8f0ff : 0x201830;
+      *to = mix(*to, mix(0x180c28, c, light), strong);
+    }
+  }
+}
+
+// A wheel of 13 pixels around x, y; turn in radians.
+static void wheel(int x, int y, double turn) {
+  for (int j = -6; j <= 6; j++)
+    for (int i = -6; i <= 6; i++) {
+      double r = sqrt(i * i + j * j), a = atan2(j, i) - turn;
+      if (r > 6.4) continue;
+      Uint32 c = r > 5.4 ? (cos(a * 8) > 0 ? 0xff686078 : C_TYRE) : r > 4.2 ? C_TYRE : r > 3.2 ? C_STEEL_LIGHT
+               : r < 1.2 || cos(a * 3) > 0.55 ? C_GOLD : C_TYRE;
+      box(x + i, y + j, 1, 1, c);
+    }
+}
+
+// The chosen row: a red streak with the marks of a tyre, fading out behind the wheel.
+static void streak(int y, int h, double turn) {
+  static const int teeth[] = {0, 3, 6, 9, 5, 1, 4, 8, 12, 7, 3, 0};
+  int reach = SDL_min((int)(SDL_GetTicks() - s_moved) * 3, MENU_W - 20); // it shoots out
+  for (int j = 0; j < h; j++)
+    for (int x = 10; x < 10 + reach - teeth[j % 12]; x++) {
+      int from = x - 10, light = j < 2 ? 40 : 0;
+      Uint32 c = mix(mix(C_RED, 0xfff06818, light), 0xff48104c, SDL_min(from * 256 / (MENU_W - 20), 255));
+      int tread = (from + (j < h / 2 ? j : h - 1 - j) * 2 + (int)(turn * 6)) % 9;
+      if (tread < 3) c = mix(c, C_TYRE, 90);
+      s_px[(y + j) * MENU_W + x] = c;
+    }
+}
+
+static const char *value_of(const Item *it, char *buf, size_t n) {
+  const char *field = (const char *)s_host.cfg + it->ofs;
+  switch (it->kind) {
+    case K_BOOL: return *(const bool *)field ? it->on : it->off;
+    case K_INT: snprintf(buf, n, it->format, *(const int *)field); return buf;
+    case K_ASPECT: return s_host.cfg->aspect;
+    case K_LOOK: return g_look_names[s_host.cfg->smooth];
+    case K_SLOT: snprintf(buf, n, "Slot %d%s", *s_host.slot, s_host.slot_used(*s_host.slot) ? "" : ", empty"); return buf;
+    case K_DEVICE: return k_devices[s_device];
+    case K_BIND: {
+      if (s_waiting && it == selected()) return s_device == 2 ? "Press a button" : "Press a key";
+      const char *name = binding(s_device, it->button);
+      return !*name ? "-" : s_device == 2 ? button_name(name) : name;
+    }
+    case K_ACTION: return it == s_sure ? "Sure? Press again" : "";
+  }
+  return "";
+}
+
+static void row(const Item *it, int y, int h) {
+  enum { LEFT = 28, RIGHT = MENU_W - 16, LEN = 60 };
+  bool on = it == selected(), off = locked(it);
+  char buf[64];
+  const char *value = value_of(it, buf, sizeof buf);
+  double turn = SDL_GetTicks() % 100000 / 160.0;
+  if (on) {
+    streak(y - 2, SDL_min(h, 12), turn);
+    wheel(17, y + 3, turn);
+  }
+  text(LEFT, y, it->label, off ? k_dim : on ? k_gold : k_white);
+  int x = RIGHT - 8 - text_width(value);
+  text(x, y, value, off ? k_dim : on ? k_white : k_plain);
+  if (on && it->kind != K_ACTION && it->kind != K_BIND && !off)
+    for (int i = 0; i < 4; i++) { // arrows on both sides
+      box(x - 9 + i, y + 3 - i, 1, 1 + 2 * i, C_GOLD);
+      box(RIGHT - 1 - i, y + 3 - i, 1, 1 + 2 * i, C_GOLD);
+    }
+  if (it->kind == K_INT && it->id != M_WINDOW) { // a road, and how far the wheel has come
+    int at = RIGHT - 8 - 20 - 18 - LEN, full = LEN * (*(const int *)((const char *)s_host.cfg + it->ofs) - it->lo) / (it->hi - it->lo);
+    box(at - 1, y, LEN + 2, 7, C_STEEL);
+    box(at, y + 1, LEN, 5, C_ROAD);
+    for (int i = 3; i < LEN; i += 8) box(at + i, y + 3, 4, 1, 0xfff0e8f0);
+    box(at, y + 1, full, 5, on ? C_GOLD : 0xffa85820);
+    wheel(at + full, y + 3, full / 6.0);
+  }
+}
+
+void menu_draw(Uint32 *argb) {
+  s_px = argb;
+  if (s_waiting && SDL_TICKS_PASSED(SDL_GetTicks(), s_wait_until)) s_waiting = false;
+  static Uint32 back[MENU_W * MENU_H]; // never changes
+  if (!back[0]) { s_px = back; wall(); s_px = argb; }
+  memcpy(argb, back, sizeof back);
+  flag();
+  int slam = (int)(SDL_GetTicks() - s_opened); // the title flies in and shakes
+  title(16 + (slam < 120 ? (120 - slam) * 2 : slam < 300 ? slam / 30 % 2 * 2 - 1 : 0), 12, "OPTIONS");
+  kerb(43);
+
+  int x = 18;
+  for (int t = 0; t < TABS; t++) {
+    int w = text_width(k_tabs[t].name);
+    bool on = t == s_tab;
+    if (on) for (int j = 0; j < 12; j++) box(x - 6 + (11 - j) / 3, 31 + j, w + 10, 1, mix(0xfff06818, 0xffa01828, j * 23));
+    text(x, 33, k_tabs[t].name, on ? k_white : k_plain);
+    x += w + 16;
+  }
+
+  int n = k_tabs[s_tab].count, h = SDL_min(14, 140 / n);
+  for (int i = 0; i < n; i++) row(&k_tabs[s_tab].items[i], 51 + i * h, h);
+
+  char help[128] = "";
+  const Item *it = selected();
+  if (s_message[0]) snprintf(help, sizeof help, "%s", s_message);
+  else if (s_waiting) snprintf(help, sizeof help, "Esc%s: leave it as it is.", s_device == 2 ? " or wait" : "");
+  else if (it->kind == K_LOOK) snprintf(help, sizeof help, "%s", k_look_help[s_host.cfg->smooth]);
+  else if (it->help) snprintf(help, sizeof help, "%s", it->help);
+  char *second = strchr(help, '\n');
+  if (second) *second++ = 0;
+  if (n > 12) text_middle(196, help, k_plain); // no room for more
+  else {
+    text_middle(second ? 188 : 193, help, k_plain);
+    if (second) text_middle(198, second, k_plain);
+  }
+
+  x = 14;
+  if (s_by_pad) {
+    x = cap(x, 209, button_name("leftshoulder"));
+    x = cap(x, 209, button_name("rightshoulder"));
+    x = text(x, 209, "Page", k_plain) + 8;
+    x = cap(x, 209, button_name("a"));
+    x = text(x, 209, "Change", k_plain) + 8;
+    x = cap(x, 209, button_name("b"));
+  } else {
+    x = cap(x, 209, "Tab");
+    x = text(x, 209, "Page", k_plain) + 8;
+    x = cap(x, 209, "Enter");
+    x = text(x, 209, "Change", k_plain) + 8;
+    x = cap(x, 209, "Esc");
+  }
+  text(x, 209, "Back", k_plain);
+}
+
+void menu_draw_hint(Uint32 *argb) {
+  static const char *const parts[] = {"F1", "or hold", "L3", "+", "R3", "for options"};
+  s_px = argb;
+  memset(argb, 0, MENU_W * MENU_H * sizeof *argb);
+  int w = 0;
+  for (int i = 0; i < 6; i++) w += text_width(parts[i]) + (i == 0 || i == 2 || i == 4 ? 9 : 4);
+  int x = (MENU_W - w) / 2, y = MENU_H - 20;
+  box(x - 24, y - 7, w + 32, 21, C_STEEL);
+  box(x - 23, y - 6, w + 30, 19, 0xff1c1030);
+  wheel(x - 12, y + 3, SDL_GetTicks() % 100000 / 160.0);
+  for (int i = 0; i < 6; i++) x = i == 0 || i == 2 || i == 4 ? cap(x, y, parts[i]) : text(x, y, parts[i], k_white) + 3;
+}
