@@ -8,11 +8,17 @@ Newest first. The version is in `VERSION`.
   and lightning. The counters and signs of the game stay as they are, and in split screen each view keeps its own
   light. Only the picture changes; the game does not know about it.
 - Headlights: every machine throws light on the road ahead of it, each with the lamps its drawing has: Throttle's
-  one big lamp with blue glass, Modo's white one far out on the fork, Vinnie's long narrow beam, Grease Pit's small
+  one big lamp with blue glass, Modo's white one at the end of the fork, Vinnie's long narrow beam, Grease Pit's small
   orange lamp, the wide light of the two round yellow globes on Karbunkle's walker, and the two red lamps on the
-  front of Limburger's tub. The light lies on the ground of the track: it climbs ramps, stops at walls and ledges,
-  leaves buildings alone, and goes behind the walls and fences that the riders go behind. Those with a rear light show red behind them when they slow down hard. The jet
+  front of Limburger's tub. The light lies on the ground of the track: it climbs ramps, stops at ledges, and goes
+  behind the walls and fences that the riders go behind. Where a beam meets something that stands, a wall of the
+  fortress or the factory, a fence, a post, the front of a house in the city, it shows on it as a round spot, bright
+  in the middle, and faint where it only grazes it. In the city and the desert it goes on over the pavement and the
+  sand beside the road. Those with a rear light show red behind them when they slow down hard. The jet
   under Karbunkle's walker glows between its legs while he is in the air.
+- A rider in the beam of another is lit on the side the light comes from, in the colour of that lamp, and the far
+  side stays as it was. The polished metal of the machines, the chrome of the bikes and the shine on Limburger's tub,
+  answers to light with a small glint.
 - Shadows: the grey disc that the game puts under a rider in the air is a soft shadow now, which darkens the ground
   and takes the light that falls on it.
 - *Visual overhaul* on the Picture page: one switch for every change to the game's look, the new artwork, the

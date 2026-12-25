@@ -68,7 +68,8 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
   and how to play, which the game itself never explains
 - Vibration: crashes, hits, landings, turbos and rough ground
 - Lighting: the lamps, torches, flames, explosions and lightning that the game paints light what is around them.
-  Every machine has its own headlight, most a brake light, and riders in the air cast a soft shadow
+  Every machine has its own headlight, most a brake light, and riders in the air cast a soft shadow. A beam
+  shows as a round spot on the wall it meets, lights a rider on the side it comes from, and glints on metal
 - *Visual overhaul* in the settings: one switch for the new artwork, the lighting and the shadows, off = the game
   as it was
 - *Time of day* in the settings, with Visual overhaul on: *Night* dims the tracks, lights the city's street lamps

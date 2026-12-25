@@ -28,6 +28,15 @@ static const float k_knee = 0.5f;    // tames a large explosion
 static const float k_night[3] = {0.30f, 0.36f, 0.56f}, k_night_lit = 1.25f;
 static const float k_night_riders[3] = {0.46f, 0.50f, 0.66f}; // who races stays easier to see than the ground
 static const float k_night_beam = 1.8f; // a headlight is worth more in the dark
+// A rider in another's beam is lit on the side the light comes from, and metal answers to any
+// light with a glint: the polished parts fully, duller ones less.
+enum { BODY_HIGH = 8, MIDDLE = 12, ROUND = 11, OWN = 36 }; // of a rider: where the light meets it, the middle of its drawing above its wheels, half its width, how far from there its own beam still shows on it
+static const float k_own = 2.0f; // a lamp shines on the machine that carries it, more than on the road around it
+static const float k_haze_rider = 0.08f; // a rider is no air: light on it shows its colours
+static const float k_side = 0.75f, k_away = 0.2f, k_glint = 0.22f, k_polish = 0.6f, k_dull = 0.4f; // the lit side, what the far side still gets, the glint of metal and how much more it answers
+static const float k_wall = 1.3f;       // a wall faces the lamp, where the road only lies under it
+static const float k_dome = 0.55f, k_spot = 1.5f, k_core = 0.6f; // on a wall: the wash of the beam, its bright middle, and how wide that is
+static const float k_grazing = 0.15f;   // of that, what is left on a wall the beam runs along
 // A street lamp is a piece of the track's background. Where its lamp sits in the piece, how
 // far above the ground it hangs, and what it throws down: a pool as wide and as high as this,
 // flattened as the picture flattens the ground.
@@ -84,15 +93,16 @@ typedef struct {
   float reach, spread, power;
   float colour[3];
   float brake;               // its rear light; 0: none is drawn
+  u16 chrome, metal;         // the colours of its palette that are polished metal, and duller metal: a bit each
 } Machine;
 static const Machine k_machine[] = {
-  {{0x1dd8, 0x50e3}, 1, 0, 15, 13, 132, 0.40f, 1.00f, {0.42f, 0.50f, 0.66f}, 1.0f},  // one big round lamp with blue glass, high on the fork
-  {{0x1cff, 0x4cc8}, 1, 0, 19, 10, 122, 0.34f, 0.90f, {0.52f, 0.52f, 0.54f}, 0.9f},  // a white lamp far out on the long fork
-  {{0x4ce7, 0x7def}, 1, 0, 13, 12, 146, 0.26f, 1.05f, {0.58f, 0.53f, 0.36f}, 1.3f},  // a lamp in the fairing with a long, narrow beam; a big red rear light
-  {{0x110c, 0x04e2}, 2, 12, 12, 28, 84, 0.50f, 0.80f, {0.80f, 0.16f, 0.10f}, 0},     // two red lamps on the front of the tub, which floats high
-  {{0x1172, 0x18da}, 1, 0, 24, 8, 92, 0.30f, 0.70f, {0.62f, 0.40f, 0.15f}, 0.5f},    // a small old lamp at the end of a very long fork
-  {{0x0efe, 0x40f9}, 2, 14, 10, 5, 98, 0.40f, 0.80f, {0.62f, 0.52f, 0.12f}, 0},      // two round yellow globes at the front of the walker, low: wide light
-  {{0, 0}, 1, 0, 12, 10, 124, 0.36f, 1.00f, {0.50f, 0.47f, 0.38f}, 1.0f},            // not known, as while a hit changes its colours for the first time
+  {{0x1dd8, 0x50e3}, 1, 0, 15, 13, 132, 0.40f, 1.00f, {0.42f, 0.50f, 0.66f}, 1.0f, 0x0006, 0x0008},  // one big round lamp with blue glass, high on the fork
+  {{0x1cff, 0x4cc8}, 1, 0, 14, 7, 122, 0.34f, 0.90f, {0.52f, 0.52f, 0.54f}, 0.9f, 0x0002, 0x0004},   // a white lamp at the end of the long fork, over the front wheel
+  {{0x4ce7, 0x7def}, 1, 0, 13, 12, 146, 0.26f, 1.05f, {0.58f, 0.53f, 0.36f}, 1.3f, 0x0020, 0x0008},  // a lamp in the fairing with a long, narrow beam; a big red rear light
+  {{0x110c, 0x04e2}, 2, 12, 12, 28, 84, 0.50f, 0.80f, {0.80f, 0.16f, 0.10f}, 0, 0x0020, 0x0010},     // two red lamps on the front of the tub, which floats high
+  {{0x1172, 0x18da}, 1, 0, 24, 8, 92, 0.30f, 0.70f, {0.62f, 0.40f, 0.15f}, 0.5f, 0x0100, 0x0080},    // a small old lamp at the end of a very long fork
+  {{0x0efe, 0x40f9}, 2, 14, 10, 5, 98, 0.40f, 0.80f, {0.62f, 0.52f, 0.12f}, 0, 0, 0x0400},      // two round yellow globes at the front of the walker, low: wide light
+  {{0, 0}, 1, 0, 12, 10, 124, 0.36f, 1.00f, {0.50f, 0.47f, 0.38f}, 1.0f, 0, 0},            // not known, as while a hit changes its colours for the first time
 };
 static u8 s_who[6] = {SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE};
 // Karbunkle's walker fires a jet below it while it is in the air. The jet has the yellow of
@@ -132,10 +142,13 @@ enum { MAP = 0x10000, GRID = 128, PATCH = 16, NO_LEVEL = 15, SLOPE = 8, STEP = 4
 static u8 s_map[GRID * GRID];
 static s16 s_level[GRID * GRID]; // of each patch; below 0: no ground
 static int s_low, s_high = -1;   // the levels of this track
-typedef struct { float x, y, h; } Spot; // the ground a cell of the picture shows; h NOWHERE: none
+// What a cell of the picture shows: ground at x, y, as high as h, or none, h NOWHERE. Without
+// ground it may show what stands at the far end of the road: so high above its foot, which is
+// at wx, wy, on a road as high as wh, and looking the way nx, ny.
+enum { NO_WALL, MAP_WALL, ROAD_END, TALL = 64 };
+typedef struct { float x, y, h, wx, wy, wh, up, nx, ny; u8 wall; } Spot;
 static Spot s_spot[CH][CW];
 static u8 s_solved[CH][CW];
-static u8 s_hidden[CH][CW]; // the ground this cell shows lies behind scenery, or it shows none
 
 static float s_weight[LIGHT_LAYERS][256];
 #define LAYER(tag) ((tag) >> 8 & 7)
@@ -144,7 +157,9 @@ static int s_style = -1;
 static float s_linear[256];
 static float s_light[3][CH][CW], s_wide[3][CH][CW];
 static float s_dusk[256]; // what the upper layer of the track adds at night
-static float s_air[3][CH][CW]; // the light without the beams, for what stands in front of the ground
+static float s_air[3][CH][CW];  // the light without the beams, for what stands in front of the ground
+static float s_near[3][CH][CW]; // of the beams, what glows on the machines themselves
+static float s_wall[3][CH][CW]; // the light on what stands on the track
 static bool s_night;
 
 static void set_style(int style) {
@@ -262,6 +277,22 @@ static bool behind(float x, float y) {
   return (what & 15) == 7 || (what >> 4 == NO_LEVEL && (what & 15));
 }
 
+// Where the road ends on its far side, something stands: a wall the map gives a height, or
+// what the picture shows beyond the map. A line of the picture that has passed over the road
+// at ha, with the road as high as road, and then leaves it, meets that at the edge of the
+// patch: beyond is what the map says, as ground() gives it.
+static void face(Spot *s, float x, float y, float ha, float road, float beyond) {
+  float ax = x / 2 - (y + ha), ay = x / 2 + (y + ha);
+  float hx = x / 2 - y - (float)((((int)ax >> 4) + 1) * PATCH), hy = (float)(((int)ay >> 4) * PATCH) - x / 2 - y;
+  float h = hx > hy ? hx : hy;
+  if (h - road < 0 || h - road > TALL || (beyond != NOWHERE && beyond <= h)) return;
+  s->wall = beyond == NOWHERE ? ROAD_END : MAP_WALL;
+  s->wx = x / 2 - (y + h), s->wy = x / 2 + (y + h), s->wh = road, s->up = h - road;
+  // the two sides the picture shows; a wall that runs across it is a stair of both
+  float d = hx - hy;
+  s->nx = d > 1 ? -1 : d < -1 ? 0 : -0.7071f, s->ny = d > 1 ? 0 : d < -1 ? 1 : 0.7071f;
+}
+
 // The ground a cell of the picture shows. A point of the picture is a line through the track,
 // from high and near to low and far: the first ground it meets is what is seen. A wall or the
 // side of a step in its way means the cell shows no ground.
@@ -270,19 +301,33 @@ static const Spot *spot(int cx, int cy, float x, float y) {
   if (s_solved[cy][cx]) return s;
   s_solved[cy][cx] = 1;
   s->h = NOWHERE;
+  s->wall = NO_WALL;
+  bool above = false, open = false;
+  float road = 0, beyond = NOWHERE;
   for (float h = (float)s_high; h >= s_low; h -= STEP) {
     float at, tx = x / 2 - (y + h), ty = x / 2 + (y + h);
     if (!ground(tx, ty, &at)) {
-      if (at > h) break;
+      if (h == s_high) open = true, beyond = at;
+      if (above) face(s, x, y, h + STEP, road, at);
+      if (above || at > h) return s;
       continue;
     }
-    if (at < h - STEP / 2) continue;
-    if (at > h + STEP * 1.5f) break;
+    if (at < h - STEP / 2) { above = true; road = at; continue; }
+    if (at > h + STEP * 1.5f) return s;
     s->x = x / 2 - (y + at);
     s->y = x / 2 + (y + at);
     s->h = at;
     if (ground(s->x, s->y, &at)) s->h = at;
-    break;
+    return s;
+  }
+  // no ground below: the road may lie nearer, and this be what stands at its far end
+  for (float h = (float)s_high + STEP; open && h <= s_high + TALL; h += STEP) {
+    float at;
+    if (ground(x / 2 - (y + h), x / 2 + (y + h), &at)) {
+      if (at <= h) face(s, x, y, h, at, beyond);
+      break;
+    }
+    beyond = at;
   }
   return s;
 }
@@ -373,14 +418,69 @@ static void stand(int width, int top, int bottom, Stand at[RIDERS]) {
   }
 }
 
+// What stands on the track. The game's map knows where the road ends, not what stands beyond
+// it, so that is read from the picture: the upper layer of the track is what stands, the
+// lower one the floor it stands on, and a pixel of the upper layer is as high above the floor
+// as the floor is below it in the picture. Which way a wall looks follows from its foot: the
+// picture shows only the two sides that face it.
+enum { FLOOR, STANDS, OTHER, FOOT = 2 };
+// What the lower layer shows beyond the far end of the road: nothing to light, ground as high as
+// the road, or a wall.
+enum { OPEN, PAVED, WALLED };
+static const u8 k_beyond[STYLES] = {PAVED, OPEN, WALLED, PAVED, WALLED}; // city, beach, fortress, desert, factory
+static u8 s_kind[CH][CW];
+static s16 s_foot[CH][CW]; // the row of the floor below a cell that stands; below 0: none
+
+static void footing(int top, int bottom, int width, int w, int h) {
+  for (int cx = 0; cx < w; cx++) {
+    int foot = -1, x = cx * CELL + CELL / 2 < width ? cx * CELL + CELL / 2 : width - 1;
+    for (int cy = h - 1; cy >= 0; cy--) {
+      int y = top + cy * CELL + CELL / 2 < bottom ? top + cy * CELL + CELL / 2 : bottom - 1;
+      u16 tag = g_light_tag[y][x];
+      int kind = tag == LIGHT_NONE ? OTHER : LAYER(tag) == LIGHT_BACK ? FLOOR : LAYER(tag) == LAYER_OVER ? STANDS : OTHER;
+      if (kind == FLOOR) foot = cy;
+      s_kind[cy][cx] = (u8)kind;
+      s_foot[cy][cx] = (s16)(kind == STANDS ? foot : -1);
+    }
+  }
+}
+
+// How much of a machine's headlight reaches a place: so far from the machine along the track,
+// and so high above the road it rides on. The middle of the beam leaves the lamp and comes
+// down to the road at the end of its reach; below it all is lit, above it the beam ends as
+// round as it is wide. On what stands in its way, and faces it (facing above 0, 1 for head-on), the
+// middle shows as a round, brighter spot; ON_GROUND is for what lies under it.
+#define ON_GROUND 0
+static float shine(const Machine *m, const Bike *now, float tx, float ty, float up, float facing) {
+  float along = tx * now->hx + ty * now->hy, across = tx * now->hy - ty * now->hx, lamp = 0;
+  for (int i = 0; i < m->lamps; i++) {
+    float side = m->lamps > 1 ? (i ? m->apart : -m->apart) / 2 : 0;
+    // the beam meets the road the further ahead, the higher the lamp sits
+    float a = along - m->ahead - m->high * 0.8f, off = across - side;
+    if (off < 0) off = -off;
+    if (a > 0 && a < m->reach) {
+      float part = a / m->reach, over = up - m->high * (1 - part), round = 4 + a * m->spread, spot = 1;
+      if (facing > 0) {
+        float mid = up - m->high * (1 - part / 2), core = 1 - sqrtf(off * off + mid * mid) / (k_core * round + 3);
+        spot = k_dome + (core > 0 ? k_spot * core * core * facing : 0);
+      }
+      if (over > 0) off = sqrtf(off * off + over * over);
+      float edge = 1 - off / round, start = part * 12, fade = 1 - part;
+      if (edge > 0) lamp += (now->air ? 0.5f : 1) * edge * edge * (3 - 2 * edge) * fade * sqrtf(fade) * (start < 1 ? start : 1) * spot;
+    }
+  }
+  return lamp;
+}
+
 // The headlights and brake lights of a view, onto its cells. A beam lies on the ground: every
 // cell is asked which ground it shows, and the beam's shape is worked out there, on the track
 // as seen from above. So the picture's slant comes by itself, a beam climbs a ramp, and what
-// is no ground stays dark, as does the ground behind a wall.
+// is no ground stays dark, as does the ground behind a wall. What stands in its way is lit on
+// the side that faces the lamp.
 static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
   bool any = false;
   const int mid = (top + bottom) / 2;
-  for (int cy = 0; cy < h; cy++) memset(s_solved[cy], 0, w), memset(s_hidden[cy], 0, w);
+  for (int cy = 0; cy < h; cy++) memset(s_solved[cy], 0, w);
   for (int k = 0; k < RIDERS; k++) {
     const Bike *now = &s_bike[k];
     const Machine *m = &k_machine[s_who[k]];
@@ -392,6 +492,7 @@ static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
     else road = true;
     const float up = at[k].wz - base, sx = at[k].x, sy = at[k].y;
     const float ox = (float)(s_ox[mid] - g_opt.extra), oy = (float)(s_oy[mid] - mid - HORIZON);
+    const float night = s_night ? k_night_beam : 1;
     // the part of the picture its light can fall on: around it, and as far as the beam goes
     float far = m->ahead + m->high * 0.8f + m->reach, wide = 4 + m->reach * m->spread + m->apart / 2;
     float x0 = sx - 36, x1 = sx + 36, y0 = sy + up - 24, y1 = sy + up + 24;
@@ -404,6 +505,7 @@ static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
       if (py > y1) y1 = py;
     }
     y0 -= up + (s_high - base < 80 ? s_high - base : 80); // higher ground shows higher up, and so does the machine itself
+    if (y0 > sy + up - TALL) y0 = sy + up - TALL;          // and so does what stands
     y1 += base - s_low < 64 ? base - s_low : 64;
     int cx0 = (int)(x0 / CELL) - 1, cx1 = (int)(x1 / CELL) + 2, cy0 = (int)((y0 - top) / CELL) - 1, cy1 = (int)((y1 - top) / CELL) + 2;
     if (cx0 < 0) cx0 = 0;
@@ -413,7 +515,7 @@ static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
     for (int cy = cy0; cy < cy1; cy++)
       for (int cx = cx0; cx < cx1; cx++) {
         float px = cx * CELL + CELL / 2, py = top + cy * CELL + CELL / 2;
-        float lamp = 0, glow = 0, brake = 0, jet = 0;
+        float lamp = 0, glow = 0, brake = 0, jet = 0, wall = 0, end = 0;
         // the lamps themselves, on the machine: a small glow where each sits
         for (int i = 0; i < m->lamps; i++) {
           float side = m->lamps > 1 ? (i ? m->apart : -m->apart) / 2 : 0;
@@ -422,41 +524,105 @@ static bool beams(int top, int bottom, int w, int h, const Stand at[RIDERS]) {
           if (d < 1) glow += 0.6f * (1 - d) * (1 - d);
         }
         const Spot *s = road ? spot(cx, cy, px + ox, py + oy) : NULL;
-        if (s && (s->h == NOWHERE || behind(s->x, s->y))) s_hidden[cy][cx] = 1; // no ground of its own to light
+        bool hidden = s && (s->h == NOWHERE || behind(s->x, s->y)); // no ground of its own to light
         if (s && s->h != NOWHERE) {
           float tx = s->x - at[k].wx, ty = s->y - at[k].wy, drop = base - s->h;
-          float along = tx * now->hx + ty * now->hy, across = tx * now->hy - ty * now->hx;
-          for (int i = 0; i < m->lamps; i++) {
-            float side = m->lamps > 1 ? (i ? m->apart : -m->apart) / 2 : 0;
-            // the beam meets the road the further ahead, the higher the lamp sits
-            float a = along - m->ahead - m->high * 0.8f, off = across - side;
-            if (off < 0) off = -off;
-            if (a > 0 && a < m->reach) {
-              float part = a / m->reach, edge = 1 - off / (4 + a * m->spread), start = part * 12, fade = 1 - part;
-              if (edge > 0) lamp += (now->air ? 0.5f : 1) * edge * edge * (3 - 2 * edge) * fade * sqrtf(fade) * (start < 1 ? start : 1);
-            }
-          }
+          lamp = shine(m, now, tx, ty, 0, ON_GROUND);
           if (drop > 8) lamp *= drop < 48 ? 1 - (drop - 8) / 40 : 0; // ground far below gets little of it
           if (lamp > 0.004f && !reaches(at[k].wx, at[k].wy, base, base + m->high, s)) lamp = 0;
-          if (across < 0) across = -across;
-          if (drop > -12 && drop < 12) {
-            if (now->brake && m->brake > 0 && along < 0) {
-              float d = sqrtf((along + REAR) * (along + REAR) + across * across) / 18;
-              if (d < 1) brake = m->brake * (1 - d) * (1 - d) * now->brake / BRAKE_FRAMES;
-            }
+          float along = tx * now->hx + ty * now->hy, across = tx * now->hy - ty * now->hx;
+          if (drop > -12 && drop < 12 && now->brake && m->brake > 0 && along < 0) {
+            float d = sqrtf((along + REAR) * (along + REAR) + across * across) / 18;
+            if (d < 1) brake = m->brake * (1 - d) * (1 - d) * now->brake / BRAKE_FRAMES;
           }
+        }
+        if (s && s->h == NOWHERE && s->wall && (s->wall == MAP_WALL || k_beyond[s_style] == WALLED)) {
+          // what stands at the far end of the road
+          float tx = s->wx - at[k].wx, ty = s->wy - at[k].wy, far = sqrtf(tx * tx + ty * ty);
+          float facing = far > 0 ? -(tx * s->nx + ty * s->ny) / far : 0;
+          if (facing > 0) end = shine(m, now, tx, ty, s->wh - base + s->up, facing) * (k_grazing + (1 - k_grazing) * facing); // nothing from behind
+          if (end > 0.004f && !reaches(at[k].wx, at[k].wy, base, base + m->high, &(Spot){.x = s->wx, .y = s->wy, .h = s->wh})) end = 0;
+        } else if (s && s->h == NOWHERE && k_beyond[s_style] == PAVED && s_kind[cy][cx] == FLOOR) {
+          // beyond the road the ground goes on, as high as the road
+          Spot on = {.x = (px + ox) / 2 - (py + oy + base), .y = (px + ox) / 2 + (py + oy + base), .h = base};
+          float none;
+          if (!ground(on.x, on.y, &none) && none == NOWHERE) {
+            lamp = shine(m, now, on.x - at[k].wx, on.y - at[k].wy, 0, ON_GROUND);
+            if (lamp > 0.004f && !reaches(at[k].wx, at[k].wy, base, base + m->high, &on)) lamp = 0;
+          }
+        }
+        // what stands where the map has no ground to ride on: on its floor, as high as it shows above it.
+        // Over ground the upper layer is floor: plates and markings, which take the light of the ground.
+        int foot = road && !end && hidden && s_kind[cy][cx] == STANDS ? s_foot[cy][cx] : -1;
+        float high = foot < 0 ? 0 : (float)((foot - cy) * CELL - CELL / 2);
+        if (foot >= 0 && high <= TALL) {
+          float fy = top + foot * CELL;
+          const Spot *f = spot(cx, foot, px + ox, fy + CELL / 2 + oy);
+          Spot on = *f;
+          if (on.h == NOWHERE) on = (Spot){.x = (px + ox) / 2 - (fy + oy + base), .y = (px + ox) / 2 + (fy + oy + base), .h = base}; // beyond the road, as high as the road
+          float tx = on.x - at[k].wx, ty = on.y - at[k].wy;
+          // the side one sees faces left along the track where its foot runs down to the right, and down where it runs up
+          int l = cx >= FOOT && s_kind[cy][cx - FOOT] == STANDS ? s_foot[cy][cx - FOOT] : -1;
+          int r = cx + FOOT < w && s_kind[cy][cx + FOOT] == STANDS ? s_foot[cy][cx + FOOT] : -1;
+          int run = l >= 0 && r >= 0 ? r - l : l >= 0 ? foot - l : r >= 0 ? r - foot : 0;
+          float nx = run > 0 ? -1 : run < 0 ? 0 : -0.7071f, ny = run > 0 ? 0 : run < 0 ? 1 : 0.7071f;
+          float far = sqrtf(tx * tx + ty * ty), facing = far > 0 ? -(tx * nx + ty * ny) / far : 0;
+          if (facing > 0) wall = shine(m, now, tx, ty, on.h - base + high, facing) * (k_grazing + (1 - k_grazing) * facing); // nothing from behind
+          if (wall > 0.004f && !reaches(at[k].wx, at[k].wy, base, base + m->high, &on)) wall = 0;
         }
         if (k == s_jet && s_jet_pixels >= JET_PIXELS / 4) { // around the middle of the flame, no further than the legs
           float gu = (px - (float)s_jet_x / s_jet_pixels) / JET_WIDE, gv = (py - (float)s_jet_y / s_jet_pixels) / JET_HIGH, d = sqrtf(gu * gu + gv * gv);
           if (d < 1) jet = (1 - d) * (1 - d) * (s_jet_pixels < JET_PIXELS ? (float)s_jet_pixels / JET_PIXELS : 1);
         }
-        lamp = (lamp + glow) * m->power * (s_night ? k_night_beam : 1);
-        if (lamp <= 0 && brake <= 0 && jet <= 0) continue;
-        for (int c = 0; c < 3; c++) s_light[c][cy][cx] += lamp * m->colour[c] + brake * k_brake[c] + jet * k_jet[c];
+        lamp *= m->power * night, glow *= m->power * night, wall *= m->power * night * k_wall, end *= m->power * night * k_wall;
+        if (end > 0) {
+          wall = end;
+          // Where the track is walled in, the wall may be painted in the layer of the floor, as in the
+          // fortress. Elsewhere that layer shows what lies behind a low border: water, sand.
+          if (k_beyond[s_style] == WALLED) lamp = end;
+        }
+        if (lamp <= 0 && glow <= 0 && brake <= 0 && jet <= 0 && wall <= 0) continue;
+        // the start of its beam shows on the machine itself, where the lamps are drawn
+        float du = px - sx, dv = py - (sy - MIDDLE), own = (OWN - sqrtf(du * du + dv * dv)) / (OWN / 2);
+        own = own < 0 || end > 0 ? 0 : own > 1 ? 1 : own;
+        const float stands = hidden && !end ? 0 : lamp; // on what stands: the light of the ground it hides, or its own
+        for (int c = 0; c < 3; c++) {
+          float near = glow * m->colour[c] + jet * k_jet[c];
+          s_light[c][cy][cx] += lamp * m->colour[c] + brake * k_brake[c] + near;
+          s_near[c][cy][cx] += near + (glow * (k_own - 1) + lamp * own) * m->colour[c];
+          s_wall[c][cy][cx] += (wall > stands ? wall : stands) * m->colour[c] + (hidden ? 0 : brake * k_brake[c] + near);
+        }
         any = true;
       }
   }
   return any;
+}
+
+// Who rides in whose beam: the light each rider gets from the others, and where in the picture
+// it comes from.
+typedef struct { float light[3], ux, uy; } Hit;
+static void hits(const Stand at[RIDERS], Hit hit[RIDERS]) {
+  for (int b = 0; b < RIDERS; b++) {
+    hit[b] = (Hit){0};
+    if (!at[b].seen) continue;
+    float under;
+    Spot on = {.x = at[b].wx, .y = at[b].wy, .h = ground(at[b].wx, at[b].wy, &under) ? under : at[b].wz};
+    for (int a = 0; a < RIDERS; a++) {
+      const Machine *m = &k_machine[s_who[a]];
+      if (a == b || !at[a].seen) continue;
+      float base = at[a].wz, below;
+      bool road = ground(at[a].wx, at[a].wy, &below);
+      if (s_bike[a].air && !road) continue;
+      if (s_bike[a].air && below < base) base = below;
+      float lamp = shine(m, &s_bike[a], on.x - at[a].wx, on.y - at[a].wy, at[b].wz - base + BODY_HIGH, ON_GROUND) * m->power * (s_night ? k_night_beam : 1) * k_side;
+      if (lamp <= 0.004f || !reaches(at[a].wx, at[a].wy, base, base + m->high, &on)) continue;
+      float dx = at[a].x - at[b].x, dy = at[a].y - at[b].y, far = sqrtf(dx * dx + dy * dy);
+      for (int c = 0; c < 3; c++) hit[b].light[c] += lamp * m->colour[c];
+      if (far > 0) hit[b].ux += lamp * dx / far, hit[b].uy += lamp * dy / far;
+    }
+    float n = sqrtf(hit[b].ux * hit[b].ux + hit[b].uy * hit[b].uy);
+    if (n > 0) hit[b].ux /= n, hit[b].uy /= n;
+  }
 }
 
 // The street lamps of a view, on at night: a glow at the lamp, and a pool of light under it.
@@ -536,25 +702,33 @@ static void light_view(int width, int top, int bottom) {
       for (int x = 0; x < w; x++) s_light[c][y][x] = (k_near * s_light[c][y][x] + k_far * s_wide[c][y][x]) * (s_night ? k_night_glow : 1);
   }
   if (s_night) street_lamps(width, top, bottom, w, h);
-  for (int c = 0; c < 3; c++) for (int y = 0; y < h; y++) memcpy(s_air[c][y], s_light[c][y], w * sizeof(float));
+  for (int c = 0; c < 3; c++)
+    for (int y = 0; y < h; y++) {
+      memcpy(s_air[c][y], s_light[c][y], w * sizeof(float));
+      memcpy(s_wall[c][y], s_light[c][y], w * sizeof(float));
+      memset(s_near[c][y], 0, w * sizeof(float));
+    }
+  footing(top, bottom, width, w, h);
   if (!beams(top, bottom, w, h, at) && !any && !shaded && !s_night) return; // beams have their shape already
+  Hit hit[RIDERS];
+  hits(at, hit);
 
   // Back to pixels, smoothly: every pixel lies between the centres of four cells.
   int x0[MAX_W];
   float fx[MAX_W];
   for (int x = 0; x < width; x++) {
-    float at = (x + 0.5f) / CELL - 0.5f;
-    if (at < 0) at = 0;
-    if (at > w - 1) at = (float)(w - 1);
-    x0[x] = (int)at < w - 1 ? (int)at : w > 1 ? w - 2 : 0;
-    fx[x] = w > 1 ? at - x0[x] : 0;
+    float cell = (x + 0.5f) / CELL - 0.5f;
+    if (cell < 0) cell = 0;
+    if (cell > w - 1) cell = (float)(w - 1);
+    x0[x] = (int)cell < w - 1 ? (int)cell : w > 1 ? w - 2 : 0;
+    fx[x] = w > 1 ? cell - x0[x] : 0;
   }
   for (int y = top; y < bottom; y++) {
-    float at = (y - top + 0.5f) / CELL - 0.5f;
-    if (at < 0) at = 0;
-    if (at > h - 1) at = (float)(h - 1);
-    int y0 = (int)at < h - 1 ? (int)at : h > 1 ? h - 2 : 0, y1 = h > 1 ? y0 + 1 : y0;
-    float fy = h > 1 ? at - y0 : 0;
+    float cell = (y - top + 0.5f) / CELL - 0.5f;
+    if (cell < 0) cell = 0;
+    if (cell > h - 1) cell = (float)(h - 1);
+    int y0 = (int)cell < h - 1 ? (int)cell : h > 1 ? h - 2 : 0, y1 = h > 1 ? y0 + 1 : y0;
+    float fy = h > 1 ? cell - y0 : 0;
     const u16 *tag = g_light_tag[y];
     u32 *px = g_fb[y];
     for (int x = 0; x < width; x++) {
@@ -563,8 +737,6 @@ static void light_view(int width, int top, int bottom) {
       if (front && (!s_night || tag[x] == LIGHT_NONE)) continue;
       if (LAYER(tag[x]) == LAYER_PANEL || LAYER(tag[x]) == LIGHT_PANEL) continue; // the counters are not in the scene
       int xa = x0[x], xb = w > 1 ? xa + 1 : xa;
-      // the upper layer of the track, over ground that lies behind it: a wall the riders pass behind
-      const bool cover = front || (LAYER(tag[x]) == LAYER_OVER && s_hidden[(y - top) / CELL][x / CELL]);
       float l[3], most = 0, dark = 0;
       if (shaded && !front && LAYER(tag[x]) != LIGHT_OBJ) { // on the ground, not on who rides over it
         float up = s_dark[y0][xa] + (s_dark[y0][xb] - s_dark[y0][xa]) * fx[x];
@@ -572,11 +744,27 @@ static void light_view(int width, int top, int bottom) {
         dark = (up + (down - up) * fy) * 1.25f; // a soft edge: the cells have blunted its middle
         if (dark > 1) dark = 1;
       }
+      // a rider: not what lies on the ground behind it, but what its own lamp glows and what hits it from the others
+      const int rider = LAYER(tag[x]) == LIGHT_OBJ && (tag[x] & 0xff) >= 128 && (tag[x] & 0xff) < 128 + 16 * RIDERS ? ((tag[x] & 0xff) - 128) >> 4 : -1;
+      const bool known = rider >= 0 && at[rider].seen;
+      float side = 0, glint = 0;
+      if (known) {
+        const Machine *m = &k_machine[s_who[rider]];
+        side = 0.5f + ((x - at[rider].x) * hit[rider].ux + (y - (at[rider].y - MIDDLE)) * hit[rider].uy) / (2 * ROUND);
+        side = side < 0 ? 0 : side > 1 ? 1 : side * side * (3 - 2 * side);
+        side = k_away + (1 - k_away) * side;
+        glint = m->chrome >> (tag[x] & 15) & 1 ? 1 : m->metal >> (tag[x] & 15) & 1 ? k_dull : 0;
+      }
       for (int c = 0; c < 3; c++) {
-        const float (*from)[CW] = cover ? s_air[c] : s_light[c];
+        const float (*from)[CW] = front || known ? s_air[c] : LAYER(tag[x]) == LAYER_OVER ? s_wall[c] : s_light[c];
         float up = from[y0][xa] + (from[y0][xb] - from[y0][xa]) * fx[x];
         float down = from[y1][xa] + (from[y1][xb] - from[y1][xa]) * fx[x];
         l[c] = up + (down - up) * fy;
+        if (known) {
+          up = s_near[c][y0][xa] + (s_near[c][y0][xb] - s_near[c][y0][xa]) * fx[x];
+          down = s_near[c][y1][xa] + (s_near[c][y1][xb] - s_near[c][y1][xa]) * fx[x];
+          l[c] += up + (down - up) * fy + hit[rider].light[c] * side;
+        }
         if (l[c] > most) most = l[c];
       }
       if (most < 0.004f && dark < 0.004f && !s_night) continue;
@@ -588,7 +776,8 @@ static void light_view(int width, int top, int bottom) {
       for (int c = 0; c < 3; c++) {
         float v0 = (float)(px[x] >> (16 - 8 * c) & 255) * (1 - k_shadow * dark), lit = l[c] * gain;
         if (room) v0 = (float)((px[x] >> 16 & 255) + (px[x] >> 8 & 255) + (px[x] & 255)) / 3 * k_pane[c] * k_pane_gain;
-        int v = (int)(s_night ? v0 * ((shines ? 1 : LAYER(tag[x]) == LIGHT_OBJ ? k_night_riders[c] : k_night[c]) + lit * k_night_lit) + lit * k_haze * 255 + 0.5f : v0 + v0 * lit * k_lit + lit * k_haze * 255 + 0.5f);
+        const float answer = (s_night ? k_night_lit : k_lit) * (1 + k_polish * glint), air = ((known ? k_haze_rider : k_haze) + k_glint * glint) * 255;
+        int v = (int)(s_night ? v0 * ((shines ? 1 : LAYER(tag[x]) == LIGHT_OBJ ? k_night_riders[c] : k_night[c]) + lit * answer) + lit * air + 0.5f : v0 + v0 * lit * answer + lit * air + 0.5f);
         out |= (u32)(v > 255 ? 255 : v) << (16 - 8 * c);
       }
       px[x] = out;
