@@ -18,6 +18,7 @@ Newest first. The version is in `VERSION`.
   riders, and on it the game's logo in the same blue. Both are made by the program: the band is counted out line by
   line, the logo is the one the build takes from your ROM. It fades with the screen, works in every picture format,
   and goes away with the new artwork switched off.
+- Online page: while you host, your address and the port stand out in gold in the text.
 - Save states: the settings show a picture of the moment a slot was saved, with the day and the time, before you save
   over it or load it. The number keys that choose a slot say when it was saved too. States saved by older versions
   have the time, and no picture.

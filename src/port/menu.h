@@ -41,6 +41,7 @@ void menu_open(void);
 void menu_open_at(MenuId id);
 // Where an online game stands. During one, what belongs to both players cannot be changed.
 typedef enum { ONLINE_NOT, ONLINE_WAITING, ONLINE_CALLING, ONLINE_PLAYING } MenuOnline;
+#define MENU_MARK "\1" // around a word of the status: shown in another color
 void menu_online(MenuOnline state, const char *status); // status: up to six lines for the page, broken as needed
 void menu_close(void);
 bool menu_is_open(void);

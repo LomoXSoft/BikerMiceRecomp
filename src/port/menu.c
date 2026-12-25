@@ -483,14 +483,19 @@ static int letter_width(int g) {
 }
 static int text_width(const char *s) {
   int w = 0;
-  while (*s) w += letter_width(letter(&s)) + 1;
+  while (*s)
+    if (*s == *MENU_MARK) s++; // takes no room
+    else w += letter_width(letter(&s)) + 1;
   return w ? w - 1 : 0;
 }
+// MENU_MARK before and after a part of the text shows it in gold: what the reader has to find.
 static int text(int x, int y, const char *s, Ink ink) {
+  const Uint32 *now = ink;
   while (*s) {
+    if (*s == *MENU_MARK) { now = now == ink ? k_gold : ink; s++; continue; }
     int g = letter(&s), w = letter_width(g);
     for (int pass = 0; pass < 2; pass++) // the shadow first
-      for (int j = 0; j < 8; j++) for (int i = 0; i < w; i++) if (dot(g, i, j)) box(x + i + !pass, y + j + !pass, 1, 1, pass ? ink[j] : C_SHADOW);
+      for (int j = 0; j < 8; j++) for (int i = 0; i < w; i++) if (dot(g, i, j)) box(x + i + !pass, y + j + !pass, 1, 1, pass ? now[j] : C_SHADOW);
     x += w + 1;
   }
   return x;

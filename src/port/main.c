@@ -544,8 +544,8 @@ static void net_status(void) {
     snprintf(text, sizeof text, "Connected. You are player %d.\nChoose a game for two at the title. The picture format of the host counts for both.", net_player() + 1);
     menu_online(ONLINE_PLAYING, text);
   } else if (!net_player()) {
-    snprintf(text, sizeof text, "Waiting for player 2%.*s\nIn your network your address is %s. Over the internet it is your public one, and your "
-             "router has to forward UDP port %d to this PC.\nIf Windows asks about the network, allow it.", dots, "...", s_own_address, s_cfg.net_port);
+    snprintf(text, sizeof text, "Waiting for player 2%.*s\nIn your network your address is " MENU_MARK "%s" MENU_MARK ". Over the internet it is your public one, and your "
+             "router has to forward UDP port " MENU_MARK "%d" MENU_MARK " to this PC.\nIf Windows asks about the network, allow it.", dots, "...", s_own_address, s_cfg.net_port);
     menu_online(ONLINE_WAITING, text);
   } else {
     bool slow = SDL_TICKS_PASSED(SDL_GetTicks(), s_net_since + 6000);
