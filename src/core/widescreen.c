@@ -30,7 +30,7 @@ enum { CAMERA = 0x1c18, CAMERA_STRIDE = 0x30, WORLD_W = 4096, WORLD_H = 2048 };
 typedef enum {
   S_CLOSED, // margins stay black
   S_PLAIN,  // nothing to continue but the backdrop and mode 7
-  S_LOGO, S_IRIS, S_TITLE, S_SELECT, S_COURSES, S_WALL, S_GARAGE, S_CARD, S_CONGRATULATIONS,
+  S_LOGO, S_IRIS, S_TITLE, S_SELECT, S_COURSES, S_WALL, S_GARAGE, S_CARD, S_CONGRATULATIONS, S_CREDITS,
   S_RACE, S_LAP_TIMES, S_ROUND_RESULT, S_DEMO, // with a track
 } Screen;
 static Screen s_screen;
@@ -257,6 +257,25 @@ int wide_picture_color(int x, int line) {
 // The picture of the wall is as high as the screen, but the game shows a strip of it.
 bool wide_whole_wall(void) { return s_whole_wall; }
 
+// Names that slide in from both sides; those that still wait there are not shown.
+static bool sliding_text(int x) {
+  int h = g.bghofs[2] & 511;
+  return h > 8 && h < 504 && (x > 255 ? h < 256 : h > 256);
+}
+// The ride into the sunset behind the credits. The grass goes on in its tilemap. The sky is as
+// wide as the original picture and would bring a second sun, so it turns back before that.
+static bool credits_source(int bg, int *x) {
+  enum { SUN = 48, SUN_END = 112, NEXT_SUN = SUN + 256 };
+  if (bg == 2) return sliding_text(*x);
+  if (bg == 1) {
+    int h = ((g.bghofs[1] & 1023) ^ 512) - 512, at = *x + h;
+    if (at >= NEXT_SUN) at = 2 * NEXT_SUN - 1 - at;
+    else if (at < SUN_END - 256) at = 2 * (SUN_END - 256) - 1 - at;
+    *x = at - h;
+  }
+  return true;
+}
+
 bool wide_source(int bg, int *x, int *y) {
   switch (s_screen) {
     case S_LOGO: // the line that draws the logo reaches from edge to edge
@@ -291,10 +310,8 @@ bool wide_source(int bg, int *x, int *y) {
       }
       return false;
     case S_DEMO: return bg == 2;
-    case S_ROUND_RESULT: { // names slide in from both sides; those that still wait there are not shown
-      int h = g.bghofs[2] & 511;
-      return bg == 2 && h > 8 && h < 504 && (*x > 255 ? h < 256 : h > 256);
-    }
+    case S_ROUND_RESULT: return bg == 2 && sliding_text(*x);
+    case S_CREDITS: return credits_source(bg, x);
     case S_CONGRATULATIONS: return bg == 2 && *y < 116; // the letters run round the tilemap
     default: return false;
   }
@@ -329,7 +346,7 @@ static Screen find_screen(void) {
     case 7: return track_visible() ? S_DEMO : S_PLAIN; // a rider; the demo is still there for a frame
     case 8: return S_PLAIN;
     case 9: case 10: return S_WALL;
-    case 12: return S_CONGRATULATIONS;
+    case 12: return g.bgsc[2] & 3 ? S_CREDITS : S_CONGRATULATIONS; // names need room to wait
     case 13: return S_PLAIN;
     default: return S_CLOSED;
   }

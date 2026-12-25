@@ -5,7 +5,7 @@
 #include <string.h>
 #include "font.h"
 
-typedef enum { K_BOOL, K_INT, K_ASPECT, K_LOOK, K_SLOT, K_DEVICE, K_BIND, K_ACTION, K_LESSON } Kind;
+typedef enum { K_BOOL, K_INT, K_ASPECT, K_LOOK, K_SLOT, K_DEVICE, K_BIND, K_ACTION, K_TEXT, K_LESSON } Kind;
 typedef struct {
   MenuId id;
   Kind kind;
@@ -55,6 +55,13 @@ static const Item k_game[] = {
   OTHER(M_RESET, K_ACTION, "Restart the console", "Goes back to the title. Saved states stay."),
   OTHER(M_QUIT, K_ACTION, "Quit", "Leaving the band already?"),
 };
+static const Item k_online[] = {
+  OTHER(M_HOST, K_ACTION, "Host a game", NULL),
+  OTHER(M_JOIN, K_ACTION, "Join a game", NULL),
+  OTHER(M_ADDRESS, K_TEXT, "Host's address", NULL),
+  NUMBER(M_DELAY, net_delay, "Input delay", 0, 10, 1, "%d frames", "More makes a far connection smoother.\nWhat the host has set counts for both."),
+  OTHER(M_LEAVE, K_ACTION, "Leave the online game", NULL),
+};
 // How to play: a page each, in place of rows.
 static const Item k_play[] = {
   OTHER(M_LESSON, K_LESSON, "Riding", NULL), OTHER(M_LESSON, K_LESSON, "Turbos and jumps", NULL),
@@ -91,7 +98,7 @@ static const Lesson k_lessons[sizeof k_play / sizeof *k_play][7] = {
 };
 #define TAB(name, items) {name, items, sizeof items / sizeof *items}
 static const struct { const char *name; const Item *items; int count; } k_tabs[] = {
-  TAB("PICTURE", k_picture), TAB("SOUND", k_sound), TAB("CONTROLS", k_controls), TAB("GAME", k_game), TAB("HOW TO PLAY", k_play)};
+  TAB("PICTURE", k_picture), TAB("SOUND", k_sound), TAB("CONTROLS", k_controls), TAB("GAME", k_game), TAB("ONLINE", k_online), TAB("HOW TO PLAY", k_play)};
 enum { TABS = sizeof k_tabs / sizeof *k_tabs, WAIT_MS = 6000 };
 static const char *const k_aspects[] = {"4:3", "16:10", "16:9", "21:9"};
 const char *const g_look_names[LOOKS] = {"Sharp", "Smooth", "Rounded edges", "90s TV", "90s TV, curved"};
@@ -102,7 +109,11 @@ static const char *const k_look_help[LOOKS] = {
 static const char *const k_devices[] = {"Keyboard, player 1", "Keyboard, player 2", "Controllers"};
 
 static MenuHost s_host;
-static bool s_open, s_online, s_waiting;
+static bool s_open, s_waiting;
+static MenuOnline s_online;
+static char s_status[400];
+static bool s_typing;      // the address
+static char s_typed[64];
 static int s_tab, s_sel[TABS], s_device = 2;
 static Uint32 s_wait_until, s_opened, s_moved;
 static const Item *s_sure; // an action that asks for a second press
@@ -115,7 +126,9 @@ static const Item *selected(void) { return &k_tabs[s_tab].items[s_sel[s_tab]]; }
 static bool locked(const Item *it) {
   switch (it->id) {
     case M_WINDOW: return s_host.cfg->fullscreen;
-    case M_ASPECT: case M_PIXELS: case M_SPRITES: case M_SAVE: case M_LOAD: case M_RESET: return s_online;
+    case M_ASPECT: case M_PIXELS: case M_SPRITES: case M_SAVE: case M_LOAD: case M_RESET:
+    case M_HOST: case M_JOIN: case M_ADDRESS: case M_DELAY: return s_online != ONLINE_NOT;
+    case M_LEAVE: return s_online == ONLINE_NOT;
     default: return false;
   }
 }
@@ -123,17 +136,37 @@ static bool locked(const Item *it) {
 void menu_init(const MenuHost *host) { s_host = *host; }
 bool menu_is_open(void) { return s_open; }
 void menu_message(const char *text) { snprintf(s_message, sizeof s_message, "%s", text); }
-void menu_open(bool online) {
+void menu_open(void) {
   s_open = true;
-  s_online = online;
-  s_waiting = false;
+  s_waiting = s_typing = false;
   s_sure = NULL;
   s_message[0] = 0;
   s_opened = s_moved = SDL_GetTicks();
   s_host.sound(RIFF_OPEN);
 }
 void menu_close(void) {
-  s_open = s_waiting = false;
+  s_open = s_waiting = s_typing = false;
+}
+
+static void select_item(MenuId id) {
+  for (int t = 0; t < TABS; t++)
+    for (int i = 0; i < k_tabs[t].count; i++)
+      if (k_tabs[t].items[i].id == id) { s_tab = t; s_sel[t] = i; s_moved = SDL_GetTicks(); return; }
+}
+void menu_open_at(MenuId id) {
+  menu_open();
+  select_item(id);
+}
+
+void menu_online(MenuOnline state, const char *status) {
+  if (state != s_online) {
+    s_sure = NULL;
+    s_typing = false;
+    // the action that just became impossible gives way to its counterpart
+    if (s_open && k_tabs[s_tab].items == k_online) select_item(state == ONLINE_NOT ? M_HOST : M_LEAVE);
+  }
+  s_online = state;
+  snprintf(s_status, sizeof s_status, "%s", status);
 }
 
 void menu_pad_type(SDL_GameControllerType type) {
@@ -205,6 +238,55 @@ static void restore_defaults(void) {
   s_host.apply(M_DEFAULTS);
 }
 
+// ---- the address ---------------------------------------------------------------------------
+static bool in_address(char c) { return SDL_isalnum((unsigned char)c) || c == '.' || c == ':' || c == '-'; }
+void menu_text(const char *utf8) {
+  if (!s_typing) return;
+  size_t n = strlen(s_typed);
+  for (; *utf8 && n + 1 < sizeof s_typed; utf8++) if (in_address(*utf8)) s_typed[n++] = *utf8;
+  s_typed[n] = 0;
+}
+static void type_done(bool keep) {
+  s_typing = false;
+  if (!keep) return;
+  snprintf(s_host.cfg->net_address, sizeof s_host.cfg->net_address, "%s", s_typed);
+  s_host.apply(M_ADDRESS);
+  if (s_typed[0]) select_item(M_JOIN);
+}
+// With a controller: up and down turn the last character, right adds one, left takes it away.
+static void type_by_pad(MenuInput in) {
+  static const char wheel[] = "0123456789.:-abcdefghijklmnopqrstuvwxyz";
+  enum { N = sizeof wheel - 1 };
+  size_t n = strlen(s_typed);
+  switch (in) {
+    case MENU_UP: case MENU_DOWN: {
+      if (!n) { menu_text("1"); break; }
+      const char *at = strchr(wheel, SDL_tolower((unsigned char)s_typed[n - 1]));
+      int i = at ? (int)(at - wheel) : 0;
+      s_typed[n - 1] = wheel[(i + (in == MENU_UP ? 1 : N - 1)) % N];
+      break;
+    }
+    case MENU_RIGHT: menu_text("0"); break;
+    case MENU_LEFT: if (n) s_typed[n - 1] = 0; break;
+    case MENU_OK: type_done(true); break;
+    case MENU_BACK: type_done(false); break;
+    default: break;
+  }
+}
+static void type_key(SDL_Keycode key, Uint16 mod) {
+  size_t n = strlen(s_typed);
+  if (key == SDLK_RETURN || key == SDLK_KP_ENTER) type_done(true);
+  else if (key == SDLK_ESCAPE || key == SDLK_F1) type_done(false);
+  else if (key == SDLK_BACKSPACE && n) s_typed[(mod & KMOD_CTRL) ? 0 : n - 1] = 0;
+  else if (key == SDLK_DELETE) s_typed[0] = 0;
+  else if ((key == SDLK_v && (mod & KMOD_CTRL)) || (key == SDLK_INSERT && (mod & KMOD_SHIFT))) {
+    char *clip = SDL_GetClipboardText();
+    s_typed[0] = 0;
+    if (clip) menu_text(clip);
+    SDL_free(clip);
+  }
+}
+
 // ---- input -------------------------------------------------------------------------------
 static int step_to(int v, int dir, int lo, int hi, int step, bool around) {
   v += dir * step;
@@ -246,7 +328,18 @@ static void confirm(const Item *it) {
     s_wait_until = SDL_GetTicks() + WAIT_MS;
   } else if (it->id == M_DEFAULTS) restore_defaults();
   else if (it->id == M_CONTINUE) menu_close();
-  else if (it->id == M_RESET || it->id == M_QUIT) {
+  else if (it->kind == K_TEXT) {
+    s_typing = true;
+    snprintf(s_typed, sizeof s_typed, "%s", s_host.cfg->net_address);
+  } else if (it->id == M_JOIN && !s_host.cfg->net_address[0]) {
+    select_item(M_ADDRESS);
+    menu_message("First the address of the host.");
+  } else if (it->id == M_HOST || it->id == M_JOIN) s_host.apply(it->id);
+  else if (it->id == M_LEAVE) {
+    if (s_online == ONLINE_PLAYING && s_sure != it) { s_sure = it; return; }
+    s_sure = NULL;
+    s_host.apply(it->id);
+  } else if (it->id == M_RESET || it->id == M_QUIT) {
     if (s_sure != it) { s_sure = it; return; }
     menu_close();
     s_host.apply(it->id);
@@ -256,6 +349,7 @@ static void confirm(const Item *it) {
 
 void menu_input(MenuInput in) {
   if (s_waiting) return;
+  if (s_typing) { type_by_pad(in); return; }
   const Item *it = selected();
   int n = k_tabs[s_tab].count, *sel = &s_sel[s_tab];
   s_message[0] = 0;
@@ -269,7 +363,7 @@ void menu_input(MenuInput in) {
     case MENU_NEXT_TAB: s_tab = (s_tab + 1) % TABS; break;
     case MENU_BACK: menu_close(); break;
     case MENU_LEFT: case MENU_RIGHT: case MENU_OK:
-      if (locked(it)) menu_message(it->id == M_WINDOW ? "Only for the window." : "Not during an online game.");
+      if (locked(it)) menu_message(it->id == M_WINDOW ? "Only for the window." : it->id == M_LEAVE ? "There is none at the moment." : "Not during an online game.");
       else if (in == MENU_OK) confirm(it);
       else change(it, in == MENU_LEFT ? -1 : 1, false);
   }
@@ -287,6 +381,7 @@ bool menu_key(SDL_Keycode key, Uint16 mod) {
     return true;
   }
   if (key == SDLK_RETURN && (mod & KMOD_ALT)) return false;
+  if (s_typing) { type_key(key, mod); return true; }
   switch (key) {
     case SDLK_UP: menu_input(MENU_UP); break;
     case SDLK_DOWN: menu_input(MENU_DOWN); break;
@@ -527,6 +622,12 @@ static const char *value_of(const Item *it, char *buf, size_t n) {
       return !*name ? "-" : s_device == 2 ? button_name(name) : name;
     }
     case K_ACTION: return it == s_sure ? "Sure? Press again" : "";
+    case K_TEXT: {
+      const char *t = s_typing ? s_typed : s_host.cfg->net_address;
+      while (text_width(t) > 118) t++; // the end is where one types
+      snprintf(buf, n, "%s%s", t, s_typing ? SDL_GetTicks() / 400 % 2 ? "_" : " " : *t ? "" : "-");
+      return buf;
+    }
     case K_LESSON: snprintf(buf, n, "%d of %d", s_sel[s_tab] + 1, k_tabs[s_tab].count); return buf;
   }
   return "";
@@ -542,15 +643,15 @@ static void row(const Item *it, int y, int h) {
     streak(y - 2, SDL_min(h, 12), turn);
     wheel(17, y + 3, turn);
   }
-  text(LEFT, y, it->label, off ? k_dim : on ? k_gold : k_white);
+  text(LEFT, y, it->id == M_LEAVE && (s_online == ONLINE_WAITING || s_online == ONLINE_CALLING) ? "Stop waiting" : it->label, off ? k_dim : on ? k_gold : k_white);
   int x = RIGHT - 8 - text_width(value);
   text(x, y, value, off ? k_dim : on ? k_white : k_plain);
-  if (on && it->kind != K_ACTION && it->kind != K_BIND && !off)
+  if (on && it->kind != K_ACTION && it->kind != K_BIND && it->kind != K_TEXT && !off)
     for (int i = 0; i < 4; i++) { // arrows on both sides
       box(x - 9 + i, y + 3 - i, 1, 1 + 2 * i, C_GOLD);
       box(RIGHT - 1 - i, y + 3 - i, 1, 1 + 2 * i, C_GOLD);
     }
-  if (it->kind == K_INT && it->id != M_WINDOW) { // a road, and how far the wheel has come
+  if (it->kind == K_INT && it->id != M_WINDOW && it->id != M_DELAY) { // a road, and how far the wheel has come
     int at = RIGHT - 8 - 20 - 18 - LEN, full = LEN * (*(const int *)((const char *)s_host.cfg + it->ofs) - it->lo) / (it->hi - it->lo);
     box(at - 1, y, LEN + 2, 7, C_STEEL);
     box(at, y + 1, LEN, 5, C_ROAD);
@@ -592,6 +693,56 @@ static void lessons(const Lesson *l) {
   }
 }
 
+// Text from y down, broken between words where the frame ends.
+static void paragraph(int y, const char *s, Ink ink) {
+  char line[128] = "";
+  size_t n = 0;
+  while (*s) {
+    size_t word = strcspn(s, " \n");
+    char with[256];
+    snprintf(with, sizeof with, "%s%s%.*s", line, n ? " " : "", (int)SDL_min(word, 100), s);
+    if (n && text_width(with) > MENU_W - 2 * 18) {
+      text(18, y, line, ink);
+      y += 10;
+      n = 0;
+      line[0] = 0;
+      continue;
+    }
+    snprintf(line, sizeof line, "%s", with);
+    n = strlen(line);
+    s += word;
+    if (*s == '\n' || !*s) { text(18, y, line, ink); y += 10; n = 0; line[0] = 0; }
+    if (*s) s++;
+  }
+}
+
+// The names of the pages. Only some fit with enough room between them; arrows show where there are more.
+static void tabs(void) {
+  enum { LEFT = 20, ROOM = MENU_W - 2 * LEFT, GAP = 12 };
+  int first = 0, last, used, need = SDL_min(s_tab + 1, TABS - 1); // the next page is in sight too
+  for (;; first++) {
+    used = text_width(k_tabs[first].name);
+    for (last = first; last + 1 < TABS && used + GAP + text_width(k_tabs[last + 1].name) <= ROOM; last++) used += GAP + text_width(k_tabs[last + 1].name);
+    if (last >= need) break;
+  }
+  int x = LEFT, count = last - first;
+  for (int t = first; t <= last; t++) {
+    int w = text_width(k_tabs[t].name);
+    bool on = t == s_tab;
+    if (on) for (int j = 0; j < 12; j++) box(x - 5 + (11 - j) / 3, 31 + j, w + 7, 1, mix(0xfff06818, 0xffa01828, j * 23));
+    text(x, 33, k_tabs[t].name, on ? k_white : k_plain);
+    x += w + GAP + (count ? (ROOM - used) / count : 0);
+  }
+  // They nudge twice towards the pages out of sight, then rest.
+  static const signed char k_nudge[] = {0, 1, 2, 3, 4, 3, 2, 1, 0, 1, 2, 3, 4, 3, 2, 1};
+  Uint32 step = SDL_GetTicks() / 45 % 34;
+  int out = step < SDL_arraysize(k_nudge) ? k_nudge[step] : 0;
+  for (int i = 0; i < 4; i++) {
+    if (first > 0) box(11 - out + i, 36 - i, 1, 1 + 2 * i, C_GOLD);
+    if (last < TABS - 1) box(MENU_W - 12 + out - i, 36 - i, 1, 1 + 2 * i, C_GOLD);
+  }
+}
+
 void menu_draw(Uint32 *argb) {
   s_px = argb;
   if (s_waiting && SDL_TICKS_PASSED(SDL_GetTicks(), s_wait_until)) s_waiting = false;
@@ -603,26 +754,20 @@ void menu_draw(Uint32 *argb) {
   title(16 + (slam < 120 ? (120 - slam) * 2 : slam < 300 ? slam / 30 % 2 * 2 - 1 : 0), 12, "OPTIONS");
   kerb(43);
 
-  int x = 16, gap = MENU_W - 2 * x;
-  for (int t = 0; t < TABS; t++) gap -= text_width(k_tabs[t].name);
-  gap /= TABS - 1;
-  for (int t = 0; t < TABS; t++) {
-    int w = text_width(k_tabs[t].name);
-    bool on = t == s_tab;
-    if (on) for (int j = 0; j < 12; j++) box(x - 5 + (11 - j) / 3, 31 + j, w + 7, 1, mix(0xfff06818, 0xffa01828, j * 23));
-    text(x, 33, k_tabs[t].name, on ? k_white : k_plain);
-    x += w + gap;
-  }
+  tabs();
 
   int n = k_tabs[s_tab].count, h = SDL_min(14, 140 / n);
   const bool play = k_tabs[s_tab].items == k_play;
   if (play) { row(selected(), 51, 12); lessons(k_lessons[s_sel[s_tab]]); }
   else for (int i = 0; i < n; i++) row(&k_tabs[s_tab].items[i], 51 + i * h, h);
 
+  if (k_tabs[s_tab].items == k_online) paragraph(127, s_status, k_plain);
+
   char help[128] = "";
   const Item *it = selected();
   if (s_message[0]) snprintf(help, sizeof help, "%s", s_message);
   else if (s_waiting) snprintf(help, sizeof help, "Esc%s: leave it as it is.", s_device == 2 ? " or wait" : "");
+  else if (s_typing) snprintf(help, sizeof help, "%s", s_by_pad ? "Up, down: change   Right: add   Left: delete" : "Type it, or paste it with Ctrl+V.");
   else if (it->kind == K_LOOK) snprintf(help, sizeof help, "%s", k_look_help[s_host.cfg->smooth]);
   else if (it->help) snprintf(help, sizeof help, "%s", it->help);
   char *second = strchr(help, '\n');
@@ -633,7 +778,7 @@ void menu_draw(Uint32 *argb) {
     if (second) text_middle(198, second, k_plain);
   }
 
-  x = 14;
+  int x = 14;
   if (s_by_pad) {
     x = cap(x, 209, button_name("leftshoulder"));
     x = cap(x, 209, button_name("rightshoulder"));
@@ -641,6 +786,10 @@ void menu_draw(Uint32 *argb) {
     x = cap(x, 209, button_name("a"));
     x = text(x, 209, play ? "Next" : "Change", k_plain) + 8;
     x = cap(x, 209, button_name("b"));
+  } else if (s_typing) {
+    x = cap(x, 209, "Enter");
+    x = text(x, 209, "Done", k_plain) + 8;
+    x = cap(x, 209, "Esc");
   } else {
     x = cap(x, 209, "Tab");
     x = text(x, 209, "Page", k_plain) + 8;
@@ -649,6 +798,15 @@ void menu_draw(Uint32 *argb) {
     x = cap(x, 209, "Esc");
   }
   text(x, 209, "Back", k_plain);
+}
+
+void menu_draw_note(Uint32 *argb, const char *s) {
+  s_px = argb;
+  memset(argb, 0, MENU_W * MENU_H * sizeof *argb);
+  int w = text_width(s), x = (MENU_W - w) / 2, y = MENU_H - 20;
+  box(x - 8, y - 7, w + 16, 21, C_STEEL);
+  box(x - 7, y - 6, w + 14, 19, 0xff1c1030);
+  text(x, y, s, k_white);
 }
 
 void menu_draw_hint(Uint32 *argb) {

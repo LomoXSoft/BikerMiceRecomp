@@ -5,6 +5,7 @@ enum { BTN_B, BTN_Y, BTN_SELECT, BTN_START, BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGH
 
 typedef struct {
   char rom[1024];
+  char net_address[64]; // of the host of the last online game
   char aspect[8];       // 4:3, 16:10, 16:9 or 21:9
   bool square_pixels;   // false: 8:7 pixels like on a CRT
   bool integer_scale, fullscreen, vsync, no_sprite_limit, new_art, interpolate, auto_resume, menu_hint, menu_sound, rumble;

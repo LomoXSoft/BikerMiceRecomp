@@ -37,7 +37,10 @@ static int s_slot;
 static char s_title[128];
 static Uint32 s_title_until, s_hint_until;
 static bool s_quit;
-static bool s_net;
+static bool s_net;          // there is a session, or we wait for one
+static NetState s_net_state; // as of the last pass of the main loop
+static char s_note[96];     // over the game
+static Uint32 s_note_until;
 
 static void notify(const char *fmt, ...) {
   va_list ap;
@@ -64,6 +67,8 @@ static void apply_aspect(void) {
 static void present_menu(int ow, int oh) {
   static Uint32 px[MENU_W * MENU_H];
   if (menu_is_open()) { s_hint_until = 0; menu_draw(px); }
+  else if (s_net && s_net_state != NET_RUNNING) menu_draw_note(px, net_player() ? "Calling the host... (F1: options)" : "Waiting for player 2... (F1: options)");
+  else if (s_note_until && !SDL_TICKS_PASSED(SDL_GetTicks(), s_note_until)) menu_draw_note(px, s_note);
   else if (s_hint_until && !SDL_TICKS_PASSED(SDL_GetTicks(), s_hint_until)) menu_draw_hint(px);
   else return;
   SDL_UpdateTexture(s_menu_tex, NULL, px, MENU_W * sizeof *px);
@@ -386,7 +391,7 @@ static void redraw(void) {
 static void play_riff(Riff id, int volume) {
   int n;
   const s16 *in = riff_get(id, OUT_RATE, &n);
-  s16 *out = in && s_audio && !s_net ? malloc(n * 2 * sizeof *out) : NULL;
+  s16 *out = in && s_audio && s_net_state != NET_RUNNING ? malloc(n * 2 * sizeof *out) : NULL;
   if (!out) return;
   for (int i = 0; i < n * 2; i++) out[i] = (s16)SDL_clamp(in[i] * volume / 100, -32768, 32767);
   SDL_ClearQueuedAudio(s_audio);
@@ -394,6 +399,59 @@ static void play_riff(Riff id, int volume) {
   free(out);
 }
 static void menu_sound(Riff id) { if (s_cfg.menu_sound) play_riff(id, s_cfg.volume); }
+
+// ---- online games -------------------------------------------------------------------------------
+static u8 *s_own_game; // of this player: it waits during an online game
+static Uint32 s_net_since;
+static char s_own_address[64];
+
+static bool net_start(const char *join, char *err, size_t err_size) {
+  if (!s_own_game && !(s_own_game = malloc(snes_state_size()))) { snprintf(err, err_size, "Out of memory"); return false; }
+  NetConfig nc = {.join = join, .port = s_cfg.net_port, .delay = s_cfg.net_delay, .extra = g_opt.extra,
+                  .no_sprite_limit = g_opt.no_sprite_limit, .rom = s_rom, .version = VERSION};
+  if (!net_open(&nc, err, err_size)) return false;
+  snes_state_save(s_own_game);
+  if (!net_own_address(s_own_address, sizeof s_own_address)) snprintf(s_own_address, sizeof s_own_address, "not known");
+  s_net = true;
+  s_net_state = NET_CONNECTING;
+  s_net_since = SDL_GetTicks();
+  s_note_until = 0;
+  return true;
+}
+
+// Back to the player's own game, as it was.
+static void net_finish(void) {
+  net_close();
+  s_net = false;
+  s_net_state = NET_OFF;
+  apply_aspect();
+  g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
+  snes_state_load(s_own_game, snes_state_size());
+  if (s_audio) SDL_ClearQueuedAudio(s_audio);
+  redraw();
+}
+
+// What the menu says about it.
+static void net_status(void) {
+  char text[400];
+  int dots = 1 + SDL_GetTicks() / 500 % 3;
+  if (!s_net) {
+    menu_online(ONLINE_NOT, "Race a friend on another PC. One of you hosts, the other one joins with the host's address. "
+                            "Both need the same version of this program and a dump of the same region.\nYour own game waits until you are back.");
+  } else if (s_net_state == NET_RUNNING) {
+    snprintf(text, sizeof text, "Connected. You are player %d.\nChoose a game for two at the title. The picture format of the host counts for both.", net_player() + 1);
+    menu_online(ONLINE_PLAYING, text);
+  } else if (!net_player()) {
+    snprintf(text, sizeof text, "Waiting for player 2%.*s\nIn your network your address is %s. Over the internet it is your public one, and your "
+             "router has to forward UDP port %d to this PC.\nIf Windows asks about the network, allow it.", dots, "...", s_own_address, s_cfg.net_port);
+    menu_online(ONLINE_WAITING, text);
+  } else {
+    bool slow = SDL_TICKS_PASSED(SDL_GetTicks(), s_net_since + 6000);
+    snprintf(text, sizeof text, "Calling the host%.*s%s", dots, "...", !slow ? "" : "\nNo answer yet. Is the address right, and is the host waiting? Over the internet the "
+             "host's router has to forward the UDP port. Both need the same version of this program.");
+    menu_online(ONLINE_CALLING, text);
+  }
+}
 
 // Puts a changed setting into effect, whether it came from the menu or from a key.
 static void apply(MenuId id) {
@@ -434,6 +492,12 @@ static void apply(MenuId id) {
       break;
     case M_RESET: snes_reset(); rumble_stop(); notify("Reset"); break;
     case M_QUIT: s_quit = true; break;
+    case M_HOST: case M_JOIN: {
+      char err[300];
+      if (!net_start(id == M_JOIN ? s_cfg.net_address : NULL, err, sizeof err)) menu_message(err);
+      break;
+    }
+    case M_LEAVE: net_finish(); rumble_stop(); menu_message("Back in your own game."); break;
     default: break; // read where it is needed
   }
 }
@@ -441,7 +505,7 @@ static void apply(MenuId id) {
 // The buttons that closed the menu are not for the game.
 static void closed_by(Uint32 pad, SDL_Scancode key) {
   config_save(&s_cfg, s_ini);
-  if (s_audio && !s_net) SDL_ClearQueuedAudio(s_audio);
+  if (s_audio && s_net_state != NET_RUNNING) SDL_ClearQueuedAudio(s_audio);
   for (int p = 0; p < 2; p++)
     for (int b = 0; b < BTN_COUNT; b++)
       if ((s_btn[b] >= 0 && pad >> s_btn[b] & 1) || (key && s_key[p][b] == key)) s_ignore[p] |= 0x8000 >> b;
@@ -472,7 +536,7 @@ static void menu_pads(void) {
   if ((held & sticks) != sticks) since = 0;
   else if (!since) since = SDL_max(ticks, 1);
   if (!menu_is_open()) {
-    if (since && SDL_TICKS_PASSED(ticks, since + 500)) { menu_open(s_net); since = 0; }
+    if (since && SDL_TICKS_PASSED(ticks, since + 500)) { menu_open(); since = 0; }
     return;
   }
   for (int b = 0; b < PAD_COUNT; b++) if ((pressed & held) >> b & 1 && menu_pad_button(pad_name(b))) return;
@@ -500,19 +564,30 @@ static double display_clock(double now, double refresh) {
 }
 
 static void net_ended(NetState s) {
-  notify(s == NET_LOST ? "Connection lost" : s == NET_DESYNC ? "The two games no longer match, session ended"
-       : s == NET_REFUSED ? "The host is playing the other region's version" : "Session ended");
-  net_close();
-  s_net = false;
+  bool guest = net_player();
+  net_finish();
+  rumble_stop();
+  menu_open_at(guest ? M_JOIN : M_HOST);
+  notify(s == NET_LOST ? "The connection was lost." : s == NET_LEFT ? "The other player has left."
+       : s == NET_DESYNC ? "The two games no longer match."
+       : s == NET_OTHER_REGION ? "The host plays the other region's version." : s == NET_OTHER_VERSION ? "The host has another version of this program."
+       : s == NET_BUSY ? "The host is already playing with someone else." : "The online game is over.");
 }
 
 // Returns false when no frame could be run because the other player is behind.
 static bool net_run_frame(void) {
-  static NetState before;
   NetState s = net_poll();
-  if (s != before && s == NET_RUNNING) notify("Connected - you are player %d", net_player() + 1);
-  before = s;
-  if (s != NET_CONNECTING && s != NET_RUNNING) { before = NET_OFF; net_ended(s); return false; }
+  if (s != s_net_state && s == NET_RUNNING) {
+    s_net_state = s;
+    snprintf(s_note, sizeof s_note, "Connected. You are player %d.", net_player() + 1);
+    s_note_until = SDL_GetTicks() + 6000;
+    if (menu_is_open()) menu_close();
+    closed_by(0, 0);
+    SDL_ClearQueuedAudio(s_audio);
+    s_ignore[0] = s_ignore[1] = 0xffff; // whatever is held now was not meant for the game
+    notify("%s", s_note);
+  }
+  if (s != NET_CONNECTING && s != NET_RUNNING) { net_ended(s); return false; }
   if (s != NET_RUNNING || !net_advance(read_player(0))) return false;
   push_audio(false);
   return true;
@@ -609,6 +684,7 @@ int main(int argc, char **argv) {
   if (!s_tex || !s_menu_tex) return fail(SDL_GetError());
   SDL_SetTextureBlendMode(s_menu_tex, SDL_BLENDMODE_BLEND);
   SDL_SetTextureScaleMode(s_menu_tex, SDL_ScaleModeNearest);
+  net_status();
   menu_init(&(MenuHost){&s_cfg, &s_slot, apply, slot_used, menu_sound});
   if (s_cfg.menu_hint && !test_frames) s_hint_until = SDL_GetTicks() + 7000;
   SDL_AudioSpec want = {.freq = OUT_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 512};
@@ -620,14 +696,11 @@ int main(int argc, char **argv) {
   snprintf(dir, sizeof dir, "%smusic/", s_dir);
   if (!music_init(dir)) music_init("music/");
   if (host || join) {
-    NetConfig nc = {.join = join, .port = s_cfg.net_port, .delay = s_cfg.net_delay, .extra = g_opt.extra,
-                    .no_sprite_limit = g_opt.no_sprite_limit, .rom = s_rom};
-    if (!net_open(&nc, err, sizeof err)) return fail(err);
-    s_net = true;
-    if (host) notify("Waiting for player 2 on UDP port %d", nc.port); else notify("Connecting to %s", join);
+    if (!net_start(join, err, sizeof err)) return fail(err);
+    if (host) notify("Waiting for player 2 on UDP port %d", s_cfg.net_port); else notify("Connecting to %s", join);
     s_title_until = 0;
   } else if (s_cfg.auto_resume && !test_frames) load_state("auto");
-  const bool was_online = s_net;
+  const bool only_online = s_net; // no game of one's own to keep
 
   // frames per second of the console
   const double fps = s_info->pal ? 21281370.0 / (1364 * 312) : 21477272.0 / (1364 * 262 - 2);
@@ -640,13 +713,14 @@ int main(int argc, char **argv) {
       if (e.type == SDL_QUIT) s_quit = true;
       else if (e.type == SDL_CONTROLLERDEVICEADDED) pad_added(e.cdevice.which);
       else if (e.type == SDL_CONTROLLERDEVICEREMOVED) pad_removed(e.cdevice.which);
+      else if (e.type == SDL_TEXTINPUT) menu_text(e.text.text);
       else if (e.type == SDL_KEYDOWN && !e.key.repeat) {
         SDL_Keycode k = e.key.keysym.sym;
         Uint16 mod = e.key.keysym.mod;
         bool solo = !s_net; // these would tear an online session apart
         if (menu_is_open() && menu_key(k, mod)) { if (!menu_is_open()) closed_by(0, e.key.keysym.scancode); }
         else if (k == SDLK_ESCAPE) s_quit = true;
-        else if (k == SDLK_F1) menu_open(s_net);
+        else if (k == SDLK_F1) menu_open();
         else if (k == SDLK_F11 || (k == SDLK_RETURN && (mod & KMOD_ALT))) { s_cfg.fullscreen = !s_cfg.fullscreen; apply(M_FULLSCREEN); }
         else if (k == SDLK_F4) { s_cfg.interpolate = !s_cfg.interpolate; notify("Motion interpolation %s", s_cfg.interpolate ? "on" : "off"); }
         else if (k == SDLK_F6) { s_cfg.new_art = !s_cfg.new_art; apply(M_ART); notify("New artwork %s", s_cfg.new_art ? "on" : "off"); }
@@ -682,7 +756,7 @@ int main(int argc, char **argv) {
     int speed = !s_net && keys[SDL_SCANCODE_TAB] ? s_cfg.fast_forward : 1;
     g_opt.interpolate = s_cfg.interpolate && refresh > fps * 1.1;
 
-    if ((paused && !step) || (menu_is_open() && !s_net)) {
+    if ((paused && !step && !s_net) || (menu_is_open() && !s_net)) {
       rumble_stop();
       SDL_Delay(8);
       due = SDL_GetPerformanceCounter() / freq;
@@ -717,12 +791,13 @@ int main(int argc, char **argv) {
       if (g_opt.interpolate && spinning) SDL_Delay(1);
       step = false;
     }
+    net_status();
     present();
     if (test_frames && ++shown >= test_frames) s_quit = true;
   }
-  if (s_cfg.auto_resume && !test_frames && !was_online) save_state("auto");
+  if (s_net) net_finish();
+  if (s_cfg.auto_resume && !test_frames && !only_online) save_state("auto");
   rumble_stop();
-  net_close();
   config_save(&s_cfg, s_ini);
   SDL_Quit();
   return 0;

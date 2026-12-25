@@ -29,6 +29,7 @@ static const Field k_fields[] = {
   F(rumble, T_BOOL, 0, 1, "controllers shake with crashes, hits, landings and turbos"),
   F(rewind_seconds, T_INT, 0, 120, "0 = off; about 2.7 MB per second"),
   F(fast_forward, T_INT, 2, 16, "speed while fast forward is held"),
+  F(net_address, T_STR, 0, 0, "host to join, as ADDRESS or ADDRESS:PORT"),
   F(net_port, T_INT, 1, 65535, "UDP port for hosting online games"),
   F(net_delay, T_INT, 0, 10, "input delay in frames when hosting; raise it if online play jumps around"),
 };

@@ -30,9 +30,9 @@ enum {
   MAX_DELAY = 10,
   CHECK_EVERY = 60, CHECKS = 8,
   TIMEOUT_MS = 5000,
-  PROTOCOL = 2
+  PROTOCOL = 3
 };
-enum { MSG_HELLO = 1, MSG_WELCOME, MSG_REFUSED, MSG_INPUT };
+enum { MSG_HELLO = 1, MSG_WELCOME, MSG_REFUSED, MSG_INPUT, MSG_BYE };
 static const u8 k_magic[4] = {'B', 'M', 'N', PROTOCOL};
 
 static NetConfig s_cfg;
@@ -89,8 +89,21 @@ static Packet begin(u8 type) {
   return p;
 }
 static u32 rom_tag(void) { u32 v; memcpy(&v, g_rom + 0x7fdc, 4); return v ^ (u32)g_pal << 31; }
+static u32 version_tag(void) {
+  u32 h = (u32)snes_state_size();
+  for (const char *s = s_cfg.version; s && *s; s++) h = (h ^ (u8)*s) * 16777619u;
+  return h;
+}
 
-static void send_hello(void) { Packet p = begin(MSG_HELLO); put32(&p, rom_tag()); send_packet(&p); }
+static void send_hello(void) { Packet p = begin(MSG_HELLO); put32(&p, rom_tag()); put32(&p, version_tag()); send_packet(&p); }
+static void refuse(NetState why, u32 session, const struct sockaddr_storage *to, socklen_t len) {
+  Packet p = {.n = 0};
+  for (int i = 0; i < 4; i++) put8(&p, k_magic[i]);
+  put8(&p, MSG_REFUSED);
+  put32(&p, session);
+  put8(&p, (u8)why);
+  sendto(s_sock, (const char *)p.b, p.n, 0, (const struct sockaddr *)to, len);
+}
 static void send_welcome(void) {
   Packet p = begin(MSG_WELCOME);
   put8(&p, (u8)s_cfg.delay); put8(&p, (u8)s_cfg.extra); put8(&p, s_cfg.no_sprite_limit);
@@ -190,21 +203,28 @@ static void on_packet(const u8 *data, int n, const struct sockaddr_storage *from
   bool host = !s_cfg.join;
   if (host && type == MSG_HELLO) {
     if (s_state == NET_CONNECTING) {
-      u32 tag = get32(&r);
+      u32 rom = get32(&r), version = get32(&r);
       if (r.bad) return;
+      if (version != version_tag()) { refuse(NET_OTHER_VERSION, session, from, from_len); return; }
+      if (rom != rom_tag()) { refuse(NET_OTHER_REGION, session, from, from_len); return; }
       s_peer = *from;
       s_peer_len = from_len;
       s_session = session;
-      if (tag != rom_tag()) { Packet p = begin(MSG_REFUSED); send_packet(&p); s_peer_len = 0; return; }
       start();
       s_last_recv = now_ms();
     }
-    if (s_state == NET_RUNNING && session == s_session) send_welcome(); // also when the first one got lost
+    if (s_state == NET_RUNNING) {
+      if (session == s_session) send_welcome(); // also when the first one got lost
+      else refuse(NET_BUSY, session, from, from_len);
+    }
     return;
   }
   if (session != s_session || from_len != s_peer_len || memcmp(from, &s_peer, from_len)) return;
   s_last_recv = now_ms();
-  if (!host && s_state == NET_CONNECTING && type == MSG_REFUSED) s_state = NET_REFUSED;
+  if (!host && s_state == NET_CONNECTING && type == MSG_REFUSED) {
+    NetState why = (NetState)get8(&r);
+    if (why == NET_OTHER_REGION || why == NET_OTHER_VERSION || why == NET_BUSY) s_state = why;
+  }
   if (!host && s_state == NET_CONNECTING && type == MSG_WELCOME) {
     int delay = get8(&r), extra = get8(&r), limit = get8(&r);
     if (r.bad || delay > MAX_DELAY || extra > MAX_EXTRA) return;
@@ -212,6 +232,7 @@ static void on_packet(const u8 *data, int n, const struct sockaddr_storage *from
     start();
   }
   if (s_state == NET_RUNNING && type == MSG_INPUT) on_input(&r);
+  if (s_state == NET_RUNNING && type == MSG_BYE) s_state = NET_LEFT;
 }
 
 bool net_open(const NetConfig *cfg, char *err, size_t err_size) {
@@ -248,7 +269,7 @@ bool net_open(const NetConfig *cfg, char *err, size_t err_size) {
     char *colon = strrchr(host, ':');
     if (colon) { snprintf(port, sizeof port, "%s", colon + 1); *colon = 0; }
     struct addrinfo hints = {.ai_family = AF_INET, .ai_socktype = SOCK_DGRAM}, *res;
-    if (getaddrinfo(host, port, &hints, &res)) { snprintf(err, err_size, "Cannot find %s", host); net_close(); return false; }
+    if (getaddrinfo(host, port, &hints, &res)) { snprintf(err, err_size, "Cannot find a PC with this address."); net_close(); return false; }
     memcpy(&s_peer, res->ai_addr, res->ai_addrlen);
     s_peer_len = (socklen_t)res->ai_addrlen;
     freeaddrinfo(res);
@@ -270,6 +291,10 @@ bool net_open(const NetConfig *cfg, char *err, size_t err_size) {
 
 void net_close(void) {
   if (s_sock != INVALID_SOCKET) {
+    if (s_state == NET_RUNNING || (s_state == NET_CONNECTING && s_cfg.join)) {
+      Packet p = begin(MSG_BYE);
+      for (int i = 0; i < 5; i++) send_now(&p); // if none arrives, the other side notices after TIMEOUT_MS
+    }
     close_socket(s_sock);
 #ifdef _WIN32
     WSACleanup();
@@ -344,3 +369,22 @@ int net_frame(void) { return s_frame; }
 int net_player(void) { return s_cfg.join ? 1 : 0; }
 int net_rollbacks(void) { return s_rollbacks; }
 int net_confirmed(void) { return s_remote_count; }
+
+bool net_own_address(char *out, size_t size) {
+#ifdef _WIN32
+  WSADATA wsa;
+  if (WSAStartup(MAKEWORD(2, 2), &wsa)) return false;
+#endif
+  // The system picks the way to a far address, here one that belongs to nobody, and with it our own.
+  struct sockaddr_in far_away = {.sin_family = AF_INET, .sin_port = htons(9)}, own;
+  socklen_t len = sizeof own;
+  inet_pton(AF_INET, "192.0.2.1", &far_away.sin_addr);
+  Socket s = socket(AF_INET, SOCK_DGRAM, 0);
+  bool ok = s != INVALID_SOCKET && !connect(s, (struct sockaddr *)&far_away, sizeof far_away)
+         && !getsockname(s, (struct sockaddr *)&own, &len) && inet_ntop(AF_INET, &own.sin_addr, out, (socklen_t)size);
+  if (s != INVALID_SOCKET) close_socket(s);
+#ifdef _WIN32
+  WSACleanup();
+#endif
+  return ok;
+}

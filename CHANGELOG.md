@@ -2,6 +2,15 @@
 
 Newest first. The version is in `VERSION`.
 
+## Unreleased
+- Online games start from the settings menu: a new page to host or to join, with the address typed, pasted or entered
+  with a controller. It says what it is waiting for and what to check when nobody answers.
+- Your own game waits during an online one and is back afterwards, exactly where it was.
+- When a player leaves, the other one is told at once. A host with another version, with the other region's game or
+  already playing says so instead of staying silent. Both players need this version.
+- The menu shows the names of its pages with more room, four at a time. Moving arrows show where there are more.
+- The credits after the last round of Hard fill the screen in the wide formats.
+
 ## 0.0.4 - options, how to play and vibration
 - Settings menu inside the game: F1, or hold L3 + R3. Picture, sound, the keys of both players, the buttons of the
   controllers, save states, restart and quit. Changes show at once and are kept. Behind it is the game's logo, taken
