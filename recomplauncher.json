@@ -61,7 +61,7 @@
     },
     {
       "id": "new_art", "group": "Picture", "label": "New artwork",
-      "help": "A whole garage around the shop, for one and two players. F6 switches while playing.",
+      "help": "A whole garage around the shop, and a background for the game's option screen. F6 switches while playing.",
       "choices": [
         { "label": "On", "set": { "new_art": "1" } },
         { "label": "Off", "set": { "new_art": "0" } }
@@ -119,7 +119,7 @@
     },
     {
       "id": "rumble", "group": "Game", "label": "Vibration",
-      "help": "Crashes, hits and turbos shake the controller.",
+      "help": "Crashes, hits, turbos and rough ground shake the controller.",
       "choices": [
         { "label": "On", "set": { "rumble": "1" } },
         { "label": "Off", "set": { "rumble": "0" } }

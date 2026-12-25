@@ -2,7 +2,7 @@
 
 Newest first. The version is in `VERSION`.
 
-## Unreleased
+## 0.0.6 - a device for each player, save slots with pictures
 - The brick wall behind the status panel and the password goes on naturally at the sides of a wide picture. It was
   a mirror image of the original part before.
 - Player select in a wide picture: to the right it shows what the game's own map of the scene has there, the runway
