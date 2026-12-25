@@ -35,6 +35,7 @@ static const Field k_fields[] = {
   F(net_address, T_STR, 0, 0, "host to join, as ADDRESS or ADDRESS:PORT"),
   F(net_port, T_INT, 1, 65535, "UDP port for hosting online games"),
   F(net_delay, T_INT, 0, 10, "input delay in frames when hosting; raise it if online play jumps around"),
+  F(net_upnp, T_BOOL, 0, 1, "while you host, ask the router to send the port to this PC (UPnP); 0 = you set that up in the router yourself"),
 };
 enum { NFIELDS = sizeof k_fields / sizeof *k_fields };
 
@@ -46,7 +47,7 @@ void config_defaults(Config *c) {
   static const char *const pads[BTN_COUNT] = {"a", "x", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "b", "y", "leftshoulder", "rightshoulder"};
   memset(c, 0, sizeof *c);
   set_str(c->aspect, sizeof c->aspect, "16:9");
-  c->vsync = c->no_sprite_limit = c->new_art = c->interpolate = c->menu_hint = c->menu_sound = c->rumble = true;
+  c->vsync = c->no_sprite_limit = c->new_art = c->interpolate = c->menu_hint = c->menu_sound = c->rumble = c->net_upnp = true;
   c->window_scale = 3;
   c->volume = 80;
   c->music_volume = 100;

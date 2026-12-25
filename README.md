@@ -116,15 +116,19 @@ stay, songs without a file play as usual. Files loop as a whole; name one `43.on
 
 In the settings menu (F1, or hold L3 + R3), page Online:
 
-1. One player chooses *Host a game* and gives the other one their address. In one network it is the one the page
-   shows; over the internet it is the host's public address.
+1. One player chooses *Host a game* and gives the other one their address. The page shows it, and *Copy my address*
+   puts it on the clipboard. The program asks the host's router to let players from the internet in (UPnP) and shows
+   the address the internet sees. Where the router does not answer, the page shows the address in the home network.
+   Over the internet it is then the host's public address, and the port has to be forwarded by hand.
 2. The other player enters it at *Host's address* (typed, pasted with Ctrl+V, or with a controller) and chooses
    *Join a game*. `ADDRESS:PORT` works too.
 3. Once both are connected the game starts from the beginning. Choose a two-player mode at the title.
 
-Both players need the same version of this program and a ROM of the same region. The host's router has to forward
-UDP port 7245 (`net_port`) unless both are in one network or VPN, and Windows may ask the host whether the program may
-use the network. The host's picture format and input delay apply to both sides. Save states, rewind, pause and fast
+Both players need the same version of this program and a ROM of the same region. The game uses UDP port 7245
+(`net_port`). The host's router opens it by itself if it has UPnP switched on; the port is given back when the session
+ends. *Router port: By hand* (`net_upnp = 0`) leaves the router alone. Some providers share one address among many
+customers; then nobody can join from the internet, and the page says so. Windows may ask the host whether the program
+may use the network. The host's picture format and input delay apply to both sides. Save states, rewind, pause and fast
 forward are off during a session. Your own game waits meanwhile and is back when the session ends. Traffic is not
 encrypted, and the host accepts the first player who connects.
 
@@ -176,7 +180,6 @@ online play over the internet, and macOS.
 
 ## Roadmap
 
-- Online games without a change to the router
 - Remaining song numbers for replacement music
 
 ## License

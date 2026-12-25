@@ -71,6 +71,8 @@ static const Item k_online[] = {
   OTHER(M_JOIN, K_ACTION, "Join a game", NULL),
   OTHER(M_ADDRESS, K_TEXT, "Host's address", NULL),
   NUMBER(M_DELAY, net_delay, "Input delay", 0, 10, 1, "%d frames", "More makes a far connection smoother.\nWhat the host has set counts for both."),
+  SWITCH(M_UPNP, net_upnp, "Router port", "By hand", "Automatic", "Your router is asked to let players in."),
+  OTHER(M_COPY, K_ACTION, "Copy my address", "To send it to the other player."),
   OTHER(M_LEAVE, K_ACTION, "Leave the online game", NULL),
 };
 // How to play: a page each, in place of rows.
@@ -140,7 +142,8 @@ static bool locked(const Item *it) {
   switch (it->id) {
     case M_WINDOW: return s_host.cfg->fullscreen;
     case M_ASPECT: case M_PIXELS: case M_SPRITES: case M_SAVE: case M_LOAD: case M_RESET:
-    case M_HOST: case M_JOIN: case M_ADDRESS: case M_DELAY: return s_online != ONLINE_NOT;
+    case M_HOST: case M_JOIN: case M_ADDRESS: case M_DELAY: case M_UPNP: return s_online != ONLINE_NOT;
+    case M_COPY: return s_online != ONLINE_WAITING;
     case M_LEAVE: return s_online == ONLINE_NOT;
     default: return false;
   }
@@ -374,7 +377,7 @@ static void confirm(const Item *it) {
   } else if (it->id == M_JOIN && !s_host.cfg->net_address[0]) {
     select_item(M_ADDRESS);
     menu_message("First the address of the host.");
-  } else if (it->id == M_HOST || it->id == M_JOIN) s_host.apply(it->id);
+  } else if (it->id == M_HOST || it->id == M_JOIN || it->id == M_COPY) s_host.apply(it->id);
   else if (it->id == M_LEAVE) {
     if (s_online == ONLINE_PLAYING && s_sure != it) { s_sure = it; return; }
     s_sure = NULL;
@@ -405,7 +408,7 @@ void menu_input(MenuInput in) {
     case MENU_NEXT_TAB: s_tab = (s_tab + 1) % TABS; break;
     case MENU_BACK: menu_close(); break;
     case MENU_LEFT: case MENU_RIGHT: case MENU_OK:
-      if (locked(it)) menu_message(it->id == M_WINDOW ? "Only for the window." : it->id == M_LEAVE ? "There is none at the moment." : "Not during an online game.");
+      if (locked(it)) menu_message(it->id == M_WINDOW ? "Only for the window." : it->id == M_LEAVE ? "There is none at the moment." : it->id == M_COPY ? "Only while you wait for player 2." : "Not during an online game.");
       else if (in == MENU_OK) confirm(it);
       else change(it, in == MENU_LEFT ? -1 : 1, false);
   }
@@ -825,7 +828,7 @@ void menu_draw(Uint32 *argb) {
 
   tabs();
 
-  int n = k_tabs[s_tab].count, h = SDL_clamp(144 / n, 9, 14), room = SDL_min(n, 144 / h), *top = &s_top[s_tab];
+  int n = k_tabs[s_tab].count, h = k_tabs[s_tab].items == k_online ? 10 : SDL_clamp(144 / n, 9, 14), room = SDL_min(n, 144 / h), *top = &s_top[s_tab];
   *top = SDL_clamp(SDL_clamp(*top, s_sel[s_tab] + 2 - room, s_sel[s_tab] - 1), 0, n - room); // a row beyond the chosen one stays in sight
   const bool play = k_tabs[s_tab].items == k_play, slot = selected()->kind == K_SLOT;
   if (play) { row(selected(), 51, 12); lessons(k_lessons[s_sel[s_tab]]); }
@@ -842,7 +845,7 @@ void menu_draw(Uint32 *argb) {
     }
   }
 
-  if (k_tabs[s_tab].items == k_online) paragraph(127, s_status, k_plain);
+  if (k_tabs[s_tab].items == k_online) paragraph(51 + n * h + 6, s_status, k_plain);
 
   char help[128] = "";
   const Item *it = selected();

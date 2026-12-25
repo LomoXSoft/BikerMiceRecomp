@@ -2,6 +2,13 @@
 
 Newest first. The version is in `VERSION`.
 
+## Unreleased
+- Online: while you host, the program asks your router to let players from the internet in (UPnP), and gives the port
+  back when the session ends. The page then shows the address the internet sees. It says so when the router does not
+  answer, refuses, or sits behind another router or an address shared by the provider. *Router port: By hand* turns
+  this off.
+- Online page: *Copy my address* puts your address on the clipboard, the one from the internet if it is known.
+
 ## 0.0.6 - a device for each player, save slots with pictures
 - The brick wall behind the status panel and the password goes on naturally at the sides of a wide picture. It was
   a mirror image of the original part before.

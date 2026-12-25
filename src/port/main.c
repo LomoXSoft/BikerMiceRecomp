@@ -14,6 +14,7 @@
 #include "net.h"
 #include "rom.h"
 #include "rumble.h"
+#include "upnp.h"
 #include <sys/stat.h>
 #include <time.h>
 #ifdef _WIN32
@@ -513,7 +514,9 @@ static bool net_start(const char *join, char *err, size_t err_size) {
                   .no_sprite_limit = g_opt.no_sprite_limit, .rom = s_rom, .version = VERSION};
   if (!net_open(&nc, err, err_size)) return false;
   snes_state_save(s_own_game);
-  if (!net_own_address(s_own_address, sizeof s_own_address)) snprintf(s_own_address, sizeof s_own_address, "not known");
+  bool known = net_own_address(s_own_address, sizeof s_own_address);
+  if (!known) snprintf(s_own_address, sizeof s_own_address, "not known");
+  if (!join && known && s_cfg.net_upnp) upnp_open(s_cfg.net_port, s_own_address, NULL);
   s_net = true;
   s_net_state = NET_CONNECTING;
   s_net_since = SDL_GetTicks();
@@ -523,6 +526,7 @@ static bool net_start(const char *join, char *err, size_t err_size) {
 
 // Back to the player's own game, as it was.
 static void net_finish(void) {
+  upnp_close(false);
   net_close();
   s_net = false;
   s_net_state = NET_OFF;
@@ -544,8 +548,26 @@ static void net_status(void) {
     snprintf(text, sizeof text, "Connected. You are player %d.\nChoose a game for two at the title. The picture format of the host counts for both.", net_player() + 1);
     menu_online(ONLINE_PLAYING, text);
   } else if (!net_player()) {
-    snprintf(text, sizeof text, "Waiting for player 2%.*s\nIn your network your address is " MENU_MARK "%s" MENU_MARK ". Over the internet it is your public one, and your "
-             "router has to forward UDP port " MENU_MARK "%d" MENU_MARK " to this PC.\nIf Windows asks about the network, allow it.", dots, "...", s_own_address, s_cfg.net_port);
+    char far_address[80], port[16] = "";
+    UpnpState router = upnp_state(far_address, sizeof far_address);
+    if (s_cfg.net_port != NET_DEFAULT_PORT) snprintf(port, sizeof port, ":%d", s_cfg.net_port); // the other player has to add it
+    int n = snprintf(text, sizeof text, "Waiting for player 2%.*s\n", dots, "...");
+    #define GOLD(what) MENU_MARK what MENU_MARK
+    if (router == UPNP_OPEN)
+      snprintf(text + n, sizeof text - n, "Your router lets players in. Over the internet your address is " GOLD("%s%s") ", in your own network " GOLD("%s%s") ".",
+               far_address, port, s_own_address, port);
+    else if (router == UPNP_BEHIND)
+      snprintf(text + n, sizeof text - n, "In your network your address is " GOLD("%s%s") ". Your router opened the port, but it is behind another router or "
+               "shares its address%s%s%s: players from the internet may not get in.", s_own_address, port, far_address[0] ? " (" : "", far_address, far_address[0] ? ")" : "");
+    else if (router == UPNP_ASKING)
+      snprintf(text + n, sizeof text - n, "In your network your address is " GOLD("%s%s") ". Asking your router to let players from the internet in%.*s",
+               s_own_address, port, dots, "...");
+    else
+      snprintf(text + n, sizeof text - n, "In your network your address is " GOLD("%s%s") ". Over the internet it is your public one, and %s UDP port " GOLD("%d")
+               " to this PC.", s_own_address, port, router == UPNP_OFF ? "your router has to forward" : "your router did not open it by itself: forward", s_cfg.net_port);
+    #undef GOLD
+    n = (int)strlen(text);
+    snprintf(text + n, sizeof text - n, "\nIf Windows asks about the network, allow it.");
     menu_online(ONLINE_WAITING, text);
   } else {
     bool slow = SDL_TICKS_PASSED(SDL_GetTicks(), s_net_since + 6000);
@@ -606,6 +628,14 @@ static void apply(MenuId id) {
       break;
     }
     case M_LEAVE: net_finish(); rumble_stop(); menu_message("Back in your own game."); break;
+    case M_COPY: { // the one that reaches the furthest
+      char address[80], text[128];
+      if (upnp_state(address, sizeof address) != UPNP_OPEN) snprintf(address, sizeof address, "%s", s_own_address);
+      if (s_cfg.net_port != NET_DEFAULT_PORT) snprintf(address + strlen(address), sizeof address - strlen(address), ":%d", s_cfg.net_port);
+      snprintf(text, sizeof text, SDL_SetClipboardText(address) ? "Could not copy it." : "Copied %s", address);
+      menu_message(text);
+      break;
+    }
     default: break; // read where it is needed
   }
 }
@@ -925,6 +955,7 @@ int main(int argc, char **argv) {
     if (test_frames && ++shown >= test_frames) s_quit = true;
   }
   if (s_net) net_finish();
+  upnp_close(true); // the router gets its port back before we go
   if (s_cfg.auto_resume && !test_frames && !only_online) save_state("auto");
   rumble_stop();
   config_save(&s_cfg, s_ini);
