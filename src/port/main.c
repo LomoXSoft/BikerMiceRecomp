@@ -807,6 +807,9 @@ int main(int argc, char **argv) {
   SDL_SetTextureScaleMode(s_menu_tex, SDL_ScaleModeNearest);
   net_status();
   menu_init(&(MenuHost){&s_cfg, &s_slot, apply, slot_info, menu_sound, controller_name, plays_with});
+  int logo_w, logo_h;
+  const Uint32 *logo = menu_logo(&logo_w, &logo_h); // also behind the game's own options
+  if (logo) wide_set_logo(logo, logo_w, logo_h);
   if (s_cfg.menu_hint && !test_frames) s_hint_until = SDL_GetTicks() + 7000;
   SDL_AudioSpec want = {.freq = OUT_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 512};
   s_audio = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);

@@ -26,6 +26,9 @@ bool wide_picture(void);                  // a picture of this project replaces 
 bool wide_wall(int bg, int px, u16 entry, u16 color); // a pixel of a layer belongs to that wall
 int wide_picture_color(int x, int line);  // the picture at a pixel of the screen, or -1
 bool wide_whole_wall(void);               // BG2 is also shown on the lines where the game hides it
+void wide_set_logo(const u32 *argb, int w, int h); // the game's logo for the option screen, if the frontend has it; kept, not copied
+bool wide_backdrop(void);                 // new artwork takes the place of the backdrop color
+u16 wide_backdrop_color(int x, int line); // what it has at a pixel of the screen
 int wide_sprite_shift(int x);             // where a sprite moves to
 bool wide_sprites(void);                  // sprites may be shown in the margins
 int wide_window(int x);                   // column to compare with the window registers

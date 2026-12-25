@@ -31,7 +31,7 @@ static const Item k_picture[] = {
   SWITCH(M_VSYNC, vsync, "V-Sync", "Off", "On", NULL),
   SWITCH(M_INTERPOLATE, interpolate, "Smooth motion", "Off", "On", "Extra pictures on displays of 75 Hz and more.\nAdds one frame of delay."),
   SWITCH(M_SPRITES, no_sprite_limit, "Sprite flicker", "As on the console", "Reduced", NULL),
-  SWITCH(M_ART, new_art, "New artwork", "Off", "On", "A whole garage around the shop, for one\nand two players."),
+  SWITCH(M_ART, new_art, "New artwork", "Off", "On", "A whole garage around the shop, and\na background for the game's options."),
 };
 static const Item k_sound[] = {
   NUMBER(M_VOLUME, volume, "Volume", 0, 100, 5, "%d", NULL),
@@ -563,6 +563,9 @@ static void logo(int y, int strength) {
     }
   }
 }
+const Uint32 *menu_logo(int *w, int *h) { *w = g_logo_w; *h = g_logo_h; return g_logo; }
+#else
+const Uint32 *menu_logo(int *w, int *h) { *w = *h = 0; return NULL; }
 #endif
 
 static void bolt(int x, int y) {

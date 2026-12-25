@@ -14,6 +14,10 @@ Newest first. The version is in `VERSION`.
 - Controls page of the settings: its first row switches between player 1 and player 2, and each of them chooses the
   keyboard or one of the controllers. "Automatic" is as before: a free controller, and the keyboard. Up to four
   controllers are seen, and any of them works in the menu.
+- New artwork: the game's own option screen, plain black until now, has the blue band that the game puts behind its
+  riders, and on it the game's logo in the same blue. Both are made by the program: the band is counted out line by
+  line, the logo is the one the build takes from your ROM. It fades with the screen, works in every picture format,
+  and goes away with the new artwork switched off.
 - Save states: the settings show a picture of the moment a slot was saved, with the day and the time, before you save
   over it or load it. The number keys that choose a slot say when it was saved too. States saved by older versions
   have the time, and no picture.

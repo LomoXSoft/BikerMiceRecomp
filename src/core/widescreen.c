@@ -401,6 +401,45 @@ int wide_panel_shift(int x, int line) {
   return 0;
 }
 
+// ---- the option screen ------------------------------------------------------------------
+// New artwork: the game leaves this screen black. It gets the blue band that the game has
+// behind its riders, and on it the logo in the colors of the band, where the frontend took
+// one from the player's ROM. The game fades this screen in and out by taking the same amount
+// from every color of its text, down to black; the picture behind loses as much.
+static const u32 *s_logo;
+static int s_logo_w, s_logo_h, s_options_fade;
+static bool s_options;
+static void fade_options(void) {
+  int brightest = 0;
+  for (int i = 1; i < 32; i++)
+    for (int s = 0; s < 15; s += 5) if ((g.cgram[i] >> s & 31) > brightest) brightest = g.cgram[i] >> s & 31;
+  s_options_fade = 31 - brightest;
+}
+void wide_set_logo(const u32 *argb, int w, int h) { s_logo = argb; s_logo_w = w; s_logo_h = h; }
+bool wide_backdrop(void) { return s_options; }
+u16 wide_backdrop_color(int x, int line) {
+  enum { LEAD = 5, STEP = 11, TURN = 115 }; // the band: a shade of blue more every 11 lines, up to the middle, and back to black
+  int y = line - 1, r = 0, green = 0;
+  int b = y < TURN ? 1 + (y < LEAD ? 0 : (y - LEAD) / STEP) : 9 - (y - TURN) / STEP;
+  if (b < 0) b = 0;
+  int lx = x - (SCREEN_W - s_logo_w) / 2, ly = y - (224 - s_logo_h) / 2;
+  if (s_logo && lx >= 0 && lx < s_logo_w && ly >= 0 && ly < s_logo_h) {
+    u32 c = s_logo[ly * s_logo_w + lx];
+    bool mark = s_logo_w == 195 && lx >= 144 && lx < 159 && ly >= 84 && ly < 91; // the small "TM" beside it, lost without the name
+    if (c >> 24 && !mark) { // its light and dark, faint, in blue
+      int grey = ((c >> 16 & 255) + (c >> 8 & 255) + (c & 255)) / 3 >> 3;
+      r = grey * 18 / 100;
+      green = grey * 24 / 100;
+      b = b * 60 / 100 + grey * 52 / 100;
+      if (b > 31) b = 31;
+    }
+  }
+  r = r > s_options_fade ? r - s_options_fade : 0;
+  green = green > s_options_fade ? green - s_options_fade : 0;
+  b = b > s_options_fade ? b - s_options_fade : 0;
+  return (u16)(r | green << 5 | b << 10);
+}
+
 // ---- frame ----------------------------------------------------------------------------
 static Screen find_screen(void) {
   int screen = ram16(0x3a), step = ram16(0x80);
@@ -485,6 +524,8 @@ void wide_begin_frame(void) {
   // one player: a single tilemap, and HDMA switches the layers off around the strip
   s_whole_wall = s_screen == S_GARAGE && (g.bgsc[1] & 3) == 3 && g.hdmaen & 0x80;
   s_two_shops = s_screen == S_GARAGE && two_players();
+  s_options = g_opt.new_art && ram16(0x3a) == 8;
+  if (s_options) fade_options();
 }
 bool wide_active(void) { return s_screen != S_CLOSED; }
 bool wide_track(void) { return s_screen >= S_RACE; }

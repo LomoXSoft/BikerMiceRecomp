@@ -353,8 +353,9 @@ static void render_line(int line) {
 
   int mode = g.bgmode & 7;
   bool hires = mode == 5 || mode == 6 || (g.setini & 8);
+  const bool art = wide_backdrop();
   for (int i = 0; i < W; i++) {
-    s_main[i] = (Pixel){g.cgram[0], 0, L_BACK};
+    s_main[i] = (Pixel){art ? wide_backdrop_color(i - E, line) : g.cgram[0], 0, L_BACK};
     s_sub[i] = (Pixel){g.fixed_color, 0, L_BACK};
   }
   s_tm = g.tm | (wide_whole_wall() ? 2 : 0);

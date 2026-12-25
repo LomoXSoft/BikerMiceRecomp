@@ -52,6 +52,7 @@ void menu_text(const char *utf8);                // typed characters, for the ad
 bool menu_pad_button(const char *name);
 void menu_pad_type(SDL_GameControllerType type); // of the controller in use, for the names of its buttons
 void menu_message(const char *text);             // shown in place of the help until the next input
+const Uint32 *menu_logo(int *w, int *h);         // the logo of the game as ARGB, or NULL in a build without a ROM
 void menu_draw(Uint32 *argb);                    // MENU_W * MENU_H pixels
 extern const char *const g_look_names[LOOKS];
 void menu_draw_hint(Uint32 *argb);               // how to open the menu, for the first seconds
