@@ -19,7 +19,7 @@ static const Field k_fields[] = {
   F(window_scale, T_INT, 1, 10, NULL),
   F(vsync, T_BOOL, 0, 1, NULL),
   F(no_sprite_limit, T_BOOL, 0, 1, "lift the 32 sprites per line limit (less flicker)"),
-  F(overhaul, T_BOOL, 0, 1, "every change to the game's look: a garage around the shop, a background for its option screen, lamps, flames and headlights that light what is around them, soft shadows; 0 = the game as it was"),
+  F(overhaul, T_BOOL, 0, 1, "every change to the game's look: a garage around the shop, a background for its option screen, lamps, flames and headlights that light what is around them, soft shadows, a sea that moves; 0 = the game as it was"),
   F(night, T_BOOL, 0, 1, "the races are held at night: dark tracks, the street lamps of the city on, headlights to see by; needs overhaul = 1"),
   F(interpolate, T_BOOL, 0, 1, "smooth motion on displays faster than the game (75 Hz and up); adds one frame of delay"),
   F(display_rate, T_INT, 0, 1000, "refresh rate of the display in Hz for smooth motion; 0 = ask the system"),

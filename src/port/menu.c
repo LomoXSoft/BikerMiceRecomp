@@ -31,7 +31,7 @@ static const Item k_picture[] = {
   SWITCH(M_VSYNC, vsync, "V-Sync", "Off", "On", NULL),
   SWITCH(M_INTERPOLATE, interpolate, "Smooth motion", "Off", "On", "Extra pictures on displays of 75 Hz and more.\nAdds one frame of delay."),
   SWITCH(M_SPRITES, no_sprite_limit, "Sprite flicker", "As on the console", "Reduced", NULL),
-  SWITCH(M_OVERHAUL, overhaul, "Visual overhaul", "Off", "On", "New artwork, working lights and real\nshadows. Off: the game as it was."),
+  SWITCH(M_OVERHAUL, overhaul, "Visual overhaul", "Off", "On", "New artwork, working lights, shadows\nand a moving sea. Off: the original."),
   SWITCH(M_NIGHT, night, "Time of day", "Day", "Night", "Night: dark tracks, street lamps on,\nand headlights to see by."),
 };
 static const Item k_sound[] = {

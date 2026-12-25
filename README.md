@@ -18,7 +18,7 @@ code derived from the ROM.
 
 Windows 10 or 11 (64-bit), about 2 GB of free space and your own dump (`.sfc`, `.smc`, or a `.zip` with one inside).
 
-- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.6-Windows-x64.zip` from the
+- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.1.0-Windows-x64.zip` from the
   [releases](https://github.com/LomoXSoft/BikerMiceRecomp/releases), asks for your dump and builds the game. Picture and
   sound settings are on the game's page. Saves and settings stay in the launcher's data folder for the game.
 - **Without it:** unpack the same ZIP into a folder of your own and double-click `install.bat`. Then play
@@ -69,8 +69,11 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 - Vibration: crashes, hits, landings, turbos and rough ground
 - Lighting: the lamps, torches, flames, explosions and lightning that the game paints light what is around them.
   Every machine has its own headlight, most a brake light, and riders in the air cast a soft shadow. A beam
-  shows as a round spot on the wall it meets, lights a rider on the side it comes from, and glints on metal
-- *Visual overhaul* in the settings: one switch for the new artwork, the lighting and the shadows, off = the game
+  shows as a round spot on the wall it meets, lights a rider on the side it comes from, and glints on metal.
+  A lamp stays on its bike in every drawing, and looks up with it in a wheelie
+- The sea of the beach tracks moves: its ripples sway, wavelets come and go, foam runs up the shore and around
+  the rocks, and the sun glints on it. The game draws it once and it stands still
+- *Visual overhaul* in the settings: one switch for the new artwork, the lighting, the shadows and the sea, off = the game
   as it was
 - *Time of day* in the settings, with Visual overhaul on: *Night* dims the tracks, lights the city's street lamps
   and windows, and leaves the headlights to see by. The game has no night of its own; it is off unless you choose it.
@@ -182,7 +185,8 @@ Early version. All tests pass for both regions on Windows 11, and passed on Linu
 script has also raced the championship on Hard, all 30 tracks in the game's order, to the credits, and the five rounds of
 Normal to their ending. It got extra points and prize money where it was too slow to qualify. It also raced in battle
 mode and bought parts in the shop. The interpreter came to the same result in every one of these races. Vibration
-was felt on a real controller, and two players were tried with a keyboard and a controller. Not tested so far:
+was felt on a real controller, and two players were tried with a keyboard and a controller. The lighting and the
+sea of 0.1.0 were checked in pictures taken from played races, and played by hand only in part. Not tested so far:
 online play over the internet, and macOS.
 
 ## Roadmap

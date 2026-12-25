@@ -61,7 +61,7 @@
     },
     {
       "id": "overhaul", "group": "Picture", "label": "Visual overhaul",
-      "help": "New artwork (a garage around the shop, a background for the game's option screen), lighting (lamps, flames and explosions light what is around them, bikes have headlights and brake lights) and soft shadows. Off shows the game as it was. F6 switches while playing.",
+      "help": "New artwork (a garage around the shop, a background for the game's option screen), lighting (lamps, flames and explosions light what is around them, bikes have headlights and brake lights), soft shadows, and a sea that moves on the beach tracks. Off shows the game as it was. F6 switches while playing.",
       "choices": [
         { "label": "On", "set": { "overhaul": "1" } },
         { "label": "Off", "set": { "overhaul": "0" } }
