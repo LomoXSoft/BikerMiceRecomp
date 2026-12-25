@@ -18,7 +18,7 @@ code derived from the ROM.
 
 Windows 10 or 11 (64-bit), about 2 GB of free space and your own dump (`.sfc`, `.smc`, or a `.zip` with one inside).
 
-- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.3-Windows-x64.zip` from the
+- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.4-Windows-x64.zip` from the
   [releases](https://github.com/LomoXSoft/BikerMiceRecomp/releases), asks for your dump and builds the game. Picture and
   sound settings are on the game's page. Saves and settings stay in the launcher's data folder for the game.
 - **Without it:** unpack the same ZIP into a folder of your own and double-click `install.bat`. Then play
