@@ -267,13 +267,14 @@ static void draw_sprites(int line) {
     hit[n].x = x; hit[n].row = row; hit[n].idx = i; hit[n++].w = sz[0];
   }
   // Tiles are fetched starting from the last sprite in range; what does not fit is dropped.
-  static struct { s16 x; u8 pix[8], pal, prio; bool repeats; } tiles[1024];
+  static struct { s16 x; u8 pix[8], pal, prio; } tiles[1024];
   int nt = 0;
   for (int k = n - 1; k >= 0; k--) {
     const u8 *o = &g.oam[hit[k].idx * 4];
     int w = hit[k].w, row = hit[k].row, attr = o[3];
     if (attr & 0x80) row = row < w ? w - 1 - row : w + (w - 1 - (row - w));
-    int cols = w >> 3;
+    int cols = w >> 3, tile = o[2] | (attr & 1) << 8;
+    int move = wide_sprite_drifts(hit[k].idx, tile) ? wide_drifter_x(hit[k].idx, hit[k].x) - hit[k].x : wide_sprite_shift(hit[k].x);
     for (int c = 0; c < cols; c++) {
       int sx = hit[k].x + c * 8;
       if (sx <= -8 - E || sx >= 256 + E) continue;
@@ -284,8 +285,7 @@ static void draw_sprites(int line) {
       u32 a = ((g.obsel & 7) << 13) + (t << 4) + (row & 7);
       if (attr & 1) a += ((g.obsel >> 3 & 3) + 1) << 12;
       decode_tile(tiles[nt].pix, a, 4, attr & 0x40);
-      tiles[nt].x = sx + wide_sprite_shift(hit[k].x);
-      tiles[nt].repeats = wide_sprite_repeats(hit[k].idx, o[2] | (attr & 1) << 8);
+      tiles[nt].x = sx + move;
       tiles[nt].pal = attr >> 1 & 7; tiles[nt++].prio = attr >> 4 & 3;
     }
   }
@@ -294,13 +294,12 @@ fetched:
   int left = wide_sprites() ? 0 : E;
   memset(s_line, 0, W * sizeof *s_line);
   for (int k = 0; k < nt; k++) // later tiles belong to sprites further in front
-    for (int by = tiles[k].repeats ? -256 : 0; by <= (tiles[k].repeats ? 256 : 0); by += 256)
-      for (int c = 0; c < 8; c++) {
-        int i = tiles[k].x + by + c + E;
-        if (i < left || i >= W - left || !tiles[k].pix[c]) continue;
-        s_line[i] = OPAQUE | (tiles[k].pal < 4 ? NOMATH : 0) | cg(128 + tiles[k].pal * 16 + tiles[k].pix[c]);
-        s_obj_prio[i] = tiles[k].prio;
-      }
+    for (int c = 0; c < 8; c++) {
+      int i = tiles[k].x + c + E;
+      if (i < left || i >= W - left || !tiles[k].pix[c]) continue;
+      s_line[i] = OPAQUE | (tiles[k].pal < 4 ? NOMATH : 0) | cg(128 + tiles[k].pal * 16 + tiles[k].pix[c]);
+      s_obj_prio[i] = tiles[k].prio;
+    }
 }
 static void merge_sprites(const u8 z[4]) {
   u8 mask[MAX_W];
@@ -444,7 +443,7 @@ typedef struct { int x, y, size, period; u16 key; bool visible; } Obj;
 static Obj get_obj(const u8 *oam, int i) {
   u8 hi = oam[512 + (i >> 2)] >> (i & 3) * 2;
   Obj o = {oam[i * 4] | (hi & 1) << 8, oam[i * 4 + 1], hi >> 1 & 1, 512, (u16)(oam[i * 4 + 2] | (oam[i * 4 + 3] & 0xcf) << 8), false};
-  if (wide_sprite_repeats(i, o.key & 0x1ff)) o.period = 256;
+  if (wide_sprite_drifts(i, o.key & 0x1ff)) o.period = 256;
   o.visible = o.y < 224 || o.y >= 240;
   return o;
 }

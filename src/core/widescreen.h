@@ -16,7 +16,8 @@ u16 wide_depth_tile(int wx, int wy);                    // tile that is seen fai
 bool wide_entry(int bg, int tx, int ty, u16 *entry);    // a tile to the right of the picture that the tilemap doesn't hold
 int wide_panel_shift(int x, int line);                  // where a column of BG3 moves to
 
-bool wide_sprite_repeats(int slot, int tile);           // seen again every 256 columns
+bool wide_sprite_drifts(int slot, int tile);            // smoke and the like: the game has its column every 256
+int wide_drifter_x(int slot, int x);                    // the one of those columns where it is shown
 
 // Menus
 bool wide_source(int bg, int *x, int *y); // where in the picture a pixel of the margins is taken from

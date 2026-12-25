@@ -8,6 +8,8 @@ Newest first. The version is in `VERSION`.
 - Player select in a wide picture: to the right it shows what the game's own map of the scene has there, the runway
   with its arrows, fireworks in the sky and the end of the crowd. To the left, where the map has nothing, the crowd goes
   on along the stage. Both sides were mirror images before, with a black bar through the crowd.
+- Races in a wide picture: the puff of smoke that drifts over a track, and what other tracks have in its place, is
+  shown once and crosses the whole screen. It came back every 256 columns before, so the same one could be seen twice.
 
 ## 0.0.5 - online from the menu, every track raced
 - Online games start from the settings menu: a new page to host or to join, with the address typed, pasted or entered

@@ -19,6 +19,7 @@
 //   letters of the demo       7e:c000 tilemap entries, 7e:c140 columns: runs of
 //                             (count, entry) or $80 | entry, $7f at the end
 //     next column             $70 offset, $7e number, bit 0 of $72: not written yet
+#include <stdlib.h>
 #include <string.h>
 #include "snes.h"
 #include "widescreen.h"
@@ -432,12 +433,55 @@ static Screen find_screen(void) {
   }
 }
 
+// ---- what drifts over a race ----------------------------------------------------------
+// Something passes over every race, in sprites 4 and 5: a puff of smoke, a bat in the
+// sewers, flames that fall in the factory. The game keeps no place for it. It works one
+// out every frame from the scroll position and its count of frames, and keeps eight bits
+// of the column: the thing comes round every 256 columns, the width of the picture.
+//   smoke, bat   column = ~(1.5 * scroll x + frames), line = ~(1.5 * scroll y + frames / 4)
+//   flames       line = scroll y / 2 + 16 * frames; column = ~(scroll x / 2 + one of 16
+//                columns), another one with every fall
+// A wide picture keeps nine bits of the same sums. So there is still one thing at a time,
+// and it comes round every 512 columns: in at one edge of the screen and out at the other.
+enum { DRIFTER = 4, SCROLL_X = 0x1c00, FRAMES = 0x88, COURSE = 0xa0, FLAMES = 0x18, FLAMES_END = 0x1e };
+enum { ROUND = 512, BEHIND = 384 }; // from this column on it is on its way round, behind the left edge
+static struct { bool seen; u8 x, y; int column; } s_drifter[2];
+
+bool wide_sprite_drifts(int slot, int tile) {
+  return wide_track() && (slot == DRIFTER || slot == DRIFTER + 1) && (tile == 0x1ec || tile == 0x1ee);
+}
+static int column_near(int x, int to) { return to + ((x - to + 128) & 255) - 128; } // of the columns that x has every 256
+
+// The sprite list of the frame has the eight bits. They say whether the sums are those of
+// this frame or the one before, and whether the game is moving the thing at all.
+static void follow_drifters(void) {
+  enum { REACH = 48 }; // between the sum and a sprite: 16 for the second half, and a frame's motion
+  int scroll = ram16(SCROLL_X), course = ram16(COURSE);
+  for (int i = 0; i < 2; i++) {
+    const u8 *o = &g.oam[(DRIFTER + i) * 4];
+    bool seen = wide_sprite_drifts(DRIFTER + i, o[2] | (o[3] & 1) << 8), before = s_drifter[i].seen;
+    bool still = before && o[0] == s_drifter[i].x && o[1] == s_drifter[i].y;
+    s_drifter[i].seen = seen; s_drifter[i].x = o[0]; s_drifter[i].y = o[1];
+    if (!seen || still) continue; // the lap times freeze it
+    int sum;
+    if (course >= FLAMES && course < FLAMES_END) {
+      int fall = (-o[0] - (scroll >> 1)) & 0xf0; // the 16 columns are 16 apart; every other one goes to the second 256
+      sum = -8 - (scroll >> 1) - fall - (fall & 16 ? 256 : 0);
+    } else sum = ~(scroll + (scroll >> 1) + ram16(FRAMES));
+    int column = column_near(o[0], sum) & (ROUND - 1);
+    if (abs(column_near(o[0], sum) - sum) <= REACH) s_drifter[i].column = column < BEHIND ? column : column - ROUND;
+    else s_drifter[i].column = before ? column_near(o[0], s_drifter[i].column) : o[0]; // the game is not moving it: it stays about where it is
+  }
+}
+// x: where the sprite list has it, which may be between two frames
+int wide_drifter_x(int slot, int x) { return column_near(x, s_drifter[slot - DRIFTER].column); }
+
 void wide_begin_frame(void) {
   bool garage = ram16(0x3a) == 6 && (ram16(0x80) == 3 || ram16(0x80) == 4);
   // the original picture is left alone, except that the garage has new artwork
   s_screen = g_opt.extra || (garage && g_opt.new_art) ? find_screen() : S_CLOSED;
   if (s_screen == S_DEMO) read_letters();
-  if (wide_track()) scenery_update();
+  if (wide_track()) scenery_update(), follow_drifters();
   // one player: a single tilemap, and HDMA switches the layers off around the strip
   s_whole_wall = s_screen == S_GARAGE && (g.bgsc[1] & 3) == 3 && g.hdmaen & 0x80;
   s_two_shops = s_screen == S_GARAGE && two_players();
@@ -452,11 +496,6 @@ bool wide_sprites(void) {
 
 int wide_sprite_shift(int x) {
   return s_screen == S_GARAGE ? garage_shift(x + (g.bghofs[0] & 511) >= 240) : 0;
-}
-// Clouds and the like drift over a race in the first free places of the sprite list. Their
-// position has eight bits, so they come back in at the other side of the original picture.
-bool wide_sprite_repeats(int slot, int tile) {
-  return wide_track() && (slot == 4 || slot == 5) && (tile == 0x1ec || tile == 0x1ee);
 }
 
 int wide_window(int x) {
