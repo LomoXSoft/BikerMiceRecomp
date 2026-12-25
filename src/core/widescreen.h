@@ -7,6 +7,8 @@ bool wide_active(void);                  // margins may be drawn; otherwise they
 
 // Races
 bool wide_track(void);                                  // BG1 and BG2 show a track
+bool wide_scene(void);                                  // a track is on the screen, in the original format too
+bool wide_split(void);                                  // two views of it, one above the other
 bool wide_origin(int bg, int line, int *wx, int *wy);   // track position of the left end of a line;
                                                         // false when this line does not show the track
 u16 wide_tile(int bg, int wx, int wy);                  // tilemap entry at a track position (pixels)

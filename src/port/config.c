@@ -19,7 +19,7 @@ static const Field k_fields[] = {
   F(window_scale, T_INT, 1, 10, NULL),
   F(vsync, T_BOOL, 0, 1, NULL),
   F(no_sprite_limit, T_BOOL, 0, 1, "lift the 32 sprites per line limit (less flicker)"),
-  F(new_art, T_BOOL, 0, 1, "new artwork where the game leaves the screen empty or bare: a garage around the shop, a background for its option screen"),
+  F(overhaul, T_BOOL, 0, 1, "every change to the game's look: a garage around the shop, a background for its option screen, lamps, flames and headlights that light what is around them, soft shadows; 0 = the game as it was"),
   F(interpolate, T_BOOL, 0, 1, "smooth motion on displays faster than the game (75 Hz and up); adds one frame of delay"),
   F(display_rate, T_INT, 0, 1000, "refresh rate of the display in Hz for smooth motion; 0 = ask the system"),
   F(volume, T_INT, 0, 100, NULL),
@@ -47,7 +47,7 @@ void config_defaults(Config *c) {
   static const char *const pads[BTN_COUNT] = {"a", "x", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "b", "y", "leftshoulder", "rightshoulder"};
   memset(c, 0, sizeof *c);
   set_str(c->aspect, sizeof c->aspect, "16:9");
-  c->vsync = c->no_sprite_limit = c->new_art = c->interpolate = c->menu_hint = c->menu_sound = c->rumble = c->net_upnp = true;
+  c->vsync = c->no_sprite_limit = c->interpolate = c->menu_hint = c->menu_sound = c->rumble = c->net_upnp = c->overhaul = true;
   c->window_scale = 3;
   c->volume = 80;
   c->music_volume = 100;
@@ -70,6 +70,7 @@ static char *trim(char *s) {
 }
 
 static void assign(Config *c, const char *name, const char *value) {
+  if (!strcmp(name, "new_art")) name = "overhaul"; // its name up to 0.0.6, when the artwork was the only change
   for (int i = 0; i < NFIELDS; i++) {
     const Field *f = &k_fields[i];
     if (strcmp(name, f->name)) continue;

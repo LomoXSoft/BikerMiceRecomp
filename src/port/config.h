@@ -12,8 +12,9 @@ typedef struct {
   char net_address[64]; // of the host of the last online game
   char aspect[8];       // 4:3, 16:10, 16:9 or 21:9
   bool square_pixels;   // false: 8:7 pixels like on a CRT
-  bool integer_scale, fullscreen, vsync, no_sprite_limit, new_art, interpolate, auto_resume, menu_hint, menu_sound, rumble;
+  bool integer_scale, fullscreen, vsync, no_sprite_limit, interpolate, auto_resume, menu_hint, menu_sound, rumble;
   bool net_upnp;        // a hosted game asks the router to open its port
+  bool overhaul;        // every change to the game's look: the new artwork, the lights that light
   int smooth;           // LOOK_* in looks.h; the name is from when it was a switch
   int player1_device, player2_device; // DEVICE_*: what each player plays with
   int window_scale, volume, music_volume, net_port, net_delay, display_rate, rewind_seconds, fast_forward;

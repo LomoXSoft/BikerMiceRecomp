@@ -31,7 +31,7 @@ static const Item k_picture[] = {
   SWITCH(M_VSYNC, vsync, "V-Sync", "Off", "On", NULL),
   SWITCH(M_INTERPOLATE, interpolate, "Smooth motion", "Off", "On", "Extra pictures on displays of 75 Hz and more.\nAdds one frame of delay."),
   SWITCH(M_SPRITES, no_sprite_limit, "Sprite flicker", "As on the console", "Reduced", NULL),
-  SWITCH(M_ART, new_art, "New artwork", "Off", "On", "A whole garage around the shop, and\na background for the game's options."),
+  SWITCH(M_OVERHAUL, overhaul, "Visual overhaul", "Off", "On", "New artwork, working lights and real\nshadows. Off: the game as it was."),
 };
 static const Item k_sound[] = {
   NUMBER(M_VOLUME, volume, "Volume", 0, 100, 5, "%d", NULL),
@@ -828,7 +828,8 @@ void menu_draw(Uint32 *argb) {
 
   tabs();
 
-  int n = k_tabs[s_tab].count, h = k_tabs[s_tab].items == k_online ? 10 : SDL_clamp(144 / n, 9, 14), room = SDL_min(n, 144 / h), *top = &s_top[s_tab];
+  int n = k_tabs[s_tab].count, area = n > 12 ? 144 : 136; // a help of two lines needs the rest
+  int h = k_tabs[s_tab].items == k_online ? 10 : SDL_clamp(area / n, 9, 14), room = SDL_min(n, area / h), *top = &s_top[s_tab];
   *top = SDL_clamp(SDL_clamp(*top, s_sel[s_tab] + 2 - room, s_sel[s_tab] - 1), 0, n - room); // a row beyond the chosen one stays in sight
   const bool play = k_tabs[s_tab].items == k_play, slot = selected()->kind == K_SLOT;
   if (play) { row(selected(), 51, 12); lessons(k_lessons[s_sel[s_tab]]); }

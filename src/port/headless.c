@@ -45,6 +45,7 @@ int main(int argc, char **argv) {
     else if (OPT("--extra")) extra = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--no-sprite-limit")) g_opt.no_sprite_limit = true;
     else if (!strcmp(argv[i], "--new-art")) g_opt.new_art = true;
+    else if (!strcmp(argv[i], "--lights")) g_opt.lights = true;
     else if (OPT("--mute-song")) g_opt.mute_song[strtol(argv[++i], NULL, 16) & 255] = true;
     else if (OPT("--tween")) { tween = atof(argv[++i]); g_opt.interpolate = true; }
     else if (!strcmp(argv[i], "--interp")) interp = true;

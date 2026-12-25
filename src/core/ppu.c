@@ -4,6 +4,7 @@
 #include <string.h>
 #include "snes.h"
 #include "widescreen.h"
+#include "lights.h"
 
 u32 g_fb[MAX_H][MAX_W];
 int ppu_height(void) { return g.setini & 4 ? 239 : 224; }
@@ -12,10 +13,11 @@ int ppu_height(void) { return g.setini & 4 ? 239 : 224; }
 #define PRIO 0x40000000u
 #define NOMATH 0x20000000u // sprite palettes 0-3 never take part in colour math
 #define WALL 0x10000000u   // a picture takes the place of this pixel
+#define INDEX(i) ((u32)((i) & 0xff) << 16) // the place in the palette, for the lights
 enum { L_BG1, L_BG2, L_BG3, L_BG4, L_OBJ, L_BACK, L_MATH = 5 };
 
 static int E, W; // extra columns per side, total width
-typedef struct { u16 color; u8 z, layer; } Pixel;
+typedef struct { u16 color; u8 z, layer, index; } Pixel;
 static Pixel s_main[MAX_W], s_sub[MAX_W];
 static u32 s_line[MAX_W];
 
@@ -67,7 +69,7 @@ static void merge(int layer, u8 zlow, u8 zhigh) {
       u32 c = s_line[i];
       if (!(c & OPAQUE) || (use && mask[i])) continue;
       u8 z = c & PRIO ? zhigh : zlow;
-      if (z > dst[i].z) dst[i] = (Pixel){c & 0x7fff, z, c & NOMATH ? 0xff : layer};
+      if (z > dst[i].z) dst[i] = (Pixel){c & 0x7fff, z, c & NOMATH ? 0xff : layer, c >> 16};
     }
   }
 }
@@ -103,7 +105,8 @@ static u32 tile_color(int bg, int bpp, int pal, u8 px, int mode) {
       return (px & 7) << 2 | (pal & 1) << 1 | (px & 0x38) << 4 | (pal & 2) << 5 | (px & 0xc0) << 7 | (pal & 4) << 10;
     return cg(px);
   }
-  return cg((mode == 0 ? bg * 32 : 0) + (pal << bpp) + px);
+  int i = (mode == 0 ? bg * 32 : 0) + (pal << bpp) + px;
+  return cg(i) | INDEX(i);
 }
 
 // Pixel of a background, at a position of the original picture. Columns to the right
@@ -121,8 +124,8 @@ static u32 bg_pixel(int bg, int bpp, int x, int y, int mode) {
   decode_tile(pix, ((g.bgnba[bg] & 7) << 12) + (tile & 0x3ff) * bpp * 4 + (fy & 7), bpp, false);
   u8 c = pix[fx & 7];
   if (!c) return 0;
-  u16 color = tile_color(bg, bpp, t >> 10 & 7, c, mode);
-  return OPAQUE | (t & 0x2000 ? PRIO : 0) | (wide_picture() && wide_wall(bg, px, t, color) ? WALL : 0) | color;
+  u32 color = tile_color(bg, bpp, t >> 10 & 7, c, mode);
+  return OPAQUE | (t & 0x2000 ? PRIO : 0) | (wide_picture() && wide_wall(bg, px, t, color & 0x7fff) ? WALL : 0) | color;
 }
 
 static void draw_margins(int bg, int bpp, int y, int mode) {
@@ -249,6 +252,8 @@ static const u8 k_obj_size[8][2][2] = {
   {{16, 16}, {64, 64}}, {{32, 32}, {64, 64}}, {{16, 32}, {32, 64}}, {{16, 32}, {32, 32}}};
 static u8 s_obj_prio[MAX_W];
 
+static u8 s_shade[MAX_W]; // with the lights: where a shadow lies on this line
+
 static void draw_sprites(int line) {
   int first = g.oamadd & 0x8000 ? (g.oam_addr >> 2 & 0x7f) : 0;
   int max_obj = g_opt.no_sprite_limit ? 128 : 32, max_tiles = g_opt.no_sprite_limit ? 1024 : 34;
@@ -267,13 +272,14 @@ static void draw_sprites(int line) {
     hit[n].x = x; hit[n].row = row; hit[n].idx = i; hit[n++].w = sz[0];
   }
   // Tiles are fetched starting from the last sprite in range; what does not fit is dropped.
-  static struct { s16 x; u8 pix[8], pal, prio; } tiles[1024];
+  static struct { s16 x; u8 pix[8], pal, prio, shade; } tiles[1024];
   int nt = 0;
   for (int k = n - 1; k >= 0; k--) {
     const u8 *o = &g.oam[hit[k].idx * 4];
     int w = hit[k].w, row = hit[k].row, attr = o[3];
     if (attr & 0x80) row = row < w ? w - 1 - row : w + (w - 1 - (row - w));
     int cols = w >> 3, tile = o[2] | (attr & 1) << 8;
+    bool shade = g_opt.lights && lights_shadow(tile, attr >> 1 & 7);
     int move = wide_sprite_drifts(hit[k].idx, tile) ? wide_drifter_x(hit[k].idx, hit[k].x) - hit[k].x : wide_sprite_shift(hit[k].x);
     for (int c = 0; c < cols; c++) {
       int sx = hit[k].x + c * 8;
@@ -286,6 +292,7 @@ static void draw_sprites(int line) {
       if (attr & 1) a += ((g.obsel >> 3 & 3) + 1) << 12;
       decode_tile(tiles[nt].pix, a, 4, attr & 0x40);
       tiles[nt].x = sx + move;
+      tiles[nt].shade = shade;
       tiles[nt].pal = attr >> 1 & 7; tiles[nt++].prio = attr >> 4 & 3;
     }
   }
@@ -297,7 +304,8 @@ fetched:
     for (int c = 0; c < 8; c++) {
       int i = tiles[k].x + c + E;
       if (i < left || i >= W - left || !tiles[k].pix[c]) continue;
-      s_line[i] = OPAQUE | (tiles[k].pal < 4 ? NOMATH : 0) | cg(128 + tiles[k].pal * 16 + tiles[k].pix[c]);
+      if (tiles[k].shade) { s_shade[i] = 1; continue; }
+      s_line[i] = OPAQUE | (tiles[k].pal < 4 ? NOMATH : 0) | cg(128 + tiles[k].pal * 16 + tiles[k].pix[c]) | INDEX(128 + tiles[k].pal * 16 + tiles[k].pix[c]);
       s_obj_prio[i] = tiles[k].prio;
     }
 }
@@ -311,7 +319,7 @@ static void merge_sprites(const u8 z[4]) {
     for (int i = 0; i < W; i++) {
       u32 c = s_line[i];
       if (!(c & OPAQUE) || (use && mask[i]) || z[s_obj_prio[i]] <= dst[i].z) continue;
-      dst[i] = (Pixel){c & 0x7fff, z[s_obj_prio[i]], c & NOMATH ? 0xff : L_OBJ};
+      dst[i] = (Pixel){c & 0x7fff, z[s_obj_prio[i]], c & NOMATH ? 0xff : L_OBJ, c >> 16};
     }
   }
 }
@@ -334,8 +342,10 @@ static void render_line(int line);
 
 void ppu_line(int line) {
   if (line == 1) wide_begin_frame();
+  if (line == 1 && g_opt.lights) { lights_begin_frame(); g_light_back = 0; }
   if (g_opt.interpolate) record_line(line);
   render_line(line);
+  if (line == ppu_height() && g_opt.lights) lights_end_frame();
 }
 
 static void draw_sprites(int line);
@@ -351,12 +361,13 @@ static void render_line(int line) {
     return;
   }
 
+  if (g_opt.lights) memset(s_shade, 0, W);
   int mode = g.bgmode & 7;
   bool hires = mode == 5 || mode == 6 || (g.setini & 8);
   const bool art = wide_backdrop();
   for (int i = 0; i < W; i++) {
-    s_main[i] = (Pixel){art ? wide_backdrop_color(i - E, line) : g.cgram[0], 0, L_BACK};
-    s_sub[i] = (Pixel){g.fixed_color, 0, L_BACK};
+    s_main[i] = (Pixel){art ? wide_backdrop_color(i - E, line) : g.cgram[0], 0, L_BACK, 0};
+    s_sub[i] = (Pixel){g.fixed_color, 0, L_BACK, 0};
   }
   s_tm = g.tm | (wide_whole_wall() ? 2 : 0);
   u8 on = s_tm | g.ts;
@@ -386,6 +397,8 @@ static void render_line(int line) {
   if (!lut[15][31])
     for (int b = 0; b < 16; b++) for (int c = 0; c < 32; c++) lut[b][c] = ((c << 3 | c >> 2) * b + 7) / 15;
   const u8 *l = lut[bright];
+  u16 *tag = g_opt.lights ? g_light_tag[line - 1] : NULL;
+  if (tag) lights_line(line);
   for (int i = 0; i < W; i++) {
     #define REGION(sel) ((sel) == 0 ? false : (sel) == 1 ? !win[i] : (sel) == 2 ? win[i] : true)
     bool black = REGION(clip);
@@ -398,7 +411,13 @@ static void render_line(int line) {
     if (hires) c = blend(c, s_sub[i].color, false, true);
     if (!wide_active() && (i < E || i >= E + 256)) c = 0;
     out[i] = (u32)l[c & 31] << 16 | (u32)l[c >> 5 & 31] << 8 | l[c >> 10 & 31];
+    if (tag) {
+      int layer = s_main[i].layer == 0xff ? L_OBJ : s_main[i].layer;
+      if (layer == L_OBJ && s_main[i].z == zs[3]) layer = LIGHT_PANEL; // in front of everything: the game's counters and signs
+      tag[i] = black ? LIGHT_NONE : layer << 8 | s_main[i].index | (layer < L_OBJ && s_main[i].z > zs[2] ? LIGHT_FRONT : 0) | (s_shade[i] ? LIGHT_SHADE : 0);
+    }
   }
+  if (tag && line == ppu_height()) lights_apply(W, line);
 }
 
 // ---- motion interpolation -------------------------------------------------------------------------
@@ -536,6 +555,7 @@ void ppu_interpolate(double t) {
   static u16 cgram[256];
   bool range = g.obj_range_over, time = g.obj_time_over;
   double back = 1 - (t < 0 ? 0 : t > 1 ? 1 : t);
+  g_light_back = (float)back;
   memcpy(regs, (u8 *)&g + REGS_OFS, REGS_SIZE);
   memcpy(oam, g.oam, sizeof oam);
   memcpy(cgram, g.cgram, sizeof cgram);

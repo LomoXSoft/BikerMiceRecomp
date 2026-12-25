@@ -67,6 +67,10 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 - A settings menu inside the game, for controller and keyboard: picture, sound, buttons and keys, save states,
   and how to play, which the game itself never explains
 - Vibration: crashes, hits, landings, turbos and rough ground
+- Lighting: the lamps, torches, flames, explosions and lightning that the game paints light what is around them.
+  Every machine has its own headlight, most a brake light, and riders in the air cast a soft shadow
+- *Visual overhaul* in the settings: one switch for the new artwork, the lighting and the shadows, off = the game
+  as it was
 - Picture styles: sharp pixels, smooth, rounded edges, or the glow and lines of a 90s television, flat or curved
 - Motion interpolation for displays of 75 Hz and more
 - Replacement music from your own files
@@ -91,7 +95,7 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 | P, O | pause, advance one frame |
 | F2 / F3 / F4 | widescreen / sprite limit / motion interpolation |
 | F8 | picture style: sharp, smooth, rounded edges, 90s TV, curved 90s TV |
-| F6 | new artwork: the garage around the shop, a background for the game's option screen |
+| F6 | visual overhaul on or off: the new artwork, the lighting and the shadows, to compare with the game as it was |
 | F11, Ctrl+R, Esc | fullscreen, reset, quit |
 
 All settings are also in `bikermice.ini`, with a few more than the menu has. It is created on first start in the user data directory

@@ -515,10 +515,13 @@ static void follow_drifters(void) {
 // x: where the sprite list has it, which may be between two frames
 int wide_drifter_x(int slot, int x) { return column_near(x, s_drifter[slot - DRIFTER].column); }
 
+static bool s_scene; // a track is on the screen, in the original format too
 void wide_begin_frame(void) {
   bool garage = ram16(0x3a) == 6 && (ram16(0x80) == 3 || ram16(0x80) == 4);
   // the original picture is left alone, except that the garage has new artwork
-  s_screen = g_opt.extra || (garage && g_opt.new_art) ? find_screen() : S_CLOSED;
+  Screen now = find_screen();
+  s_scene = now >= S_RACE;
+  s_screen = g_opt.extra || (garage && g_opt.new_art) ? now : S_CLOSED;
   if (s_screen == S_DEMO) read_letters();
   if (wide_track()) scenery_update(), follow_drifters();
   // one player: a single tilemap, and HDMA switches the layers off around the strip
@@ -529,6 +532,8 @@ void wide_begin_frame(void) {
 }
 bool wide_active(void) { return s_screen != S_CLOSED; }
 bool wide_track(void) { return s_screen >= S_RACE; }
+bool wide_scene(void) { return s_scene; }
+bool wide_split(void) { return s_scene && split_view(0); }
 // The menus park sprites beside the picture until they are needed.
 bool wide_whole_line(void) { return s_screen == S_GARAGE; }
 bool wide_sprites(void) {
