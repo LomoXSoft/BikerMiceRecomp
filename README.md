@@ -18,7 +18,7 @@ code derived from the ROM.
 
 Windows 10 or 11 (64-bit), about 2 GB of free space and your own dump (`.sfc`, `.smc`, or a `.zip` with one inside).
 
-- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.4-Windows-x64.zip` from the
+- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.0.5-Windows-x64.zip` from the
   [releases](https://github.com/LomoXSoft/BikerMiceRecomp/releases), asks for your dump and builds the game. Picture and
   sound settings are on the game's page. Saves and settings stay in the launcher's data folder for the game.
 - **Without it:** unpack the same ZIP into a folder of your own and double-click `install.bat`. Then play
@@ -170,8 +170,8 @@ To try it on one computer, start the program twice and join `127.0.0.1`.
 Early version. All tests pass for both regions on Windows 11, and passed on Linux before 0.0.1. For both regions a
 script has also raced the championship on Hard, all 30 tracks in the game's order, to the credits, and the five rounds of
 Normal to their ending. It got extra points and prize money where it was too slow to qualify. It also raced in battle
-mode and bought parts in the shop. The interpreter came to the same result in every one of these races. Not tested so
-far: controllers and sound by ear, online play over the internet, and macOS.
+mode and bought parts in the shop. The interpreter came to the same result in every one of these races. Vibration
+was felt on a real controller. Not tested so far: online play over the internet, and macOS.
 
 ## Roadmap
 

@@ -2,7 +2,7 @@
 
 Newest first. The version is in `VERSION`.
 
-## Unreleased
+## 0.0.5 - online from the menu, every track raced
 - Online games start from the settings menu: a new page to host or to join, with the address typed, pasted or entered
   with a controller. It says what it is waiting for and what to check when nobody answers.
 - Your own game waits during an online one and is back afterwards, exactly where it was.
