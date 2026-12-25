@@ -173,6 +173,52 @@ bool wide_letter(int tx, int ty, u16 *entry) {
 
 // ---- menus ----------------------------------------------------------------------------
 static int mirror(int x) { return x < 0 ? -1 - x : x > 255 ? 511 - x : x; }
+// The wall of broken plaster behind the status panel, the password and the like. It goes on with
+// pieces of itself, 2x2 tiles each: the rows of bricks run on, half a brick apart from one to the
+// next, and every edge meets one that it also meets in the original picture.
+enum { WALL_COLUMNS = MAX_EXTRA / 16, WALL_ROWS = 14, M = 32 }; // + M: mirrored
+static const u8 k_wall[2][WALL_ROWS][WALL_COLUMNS][2] = { // column and row of the tile a piece is taken from
+  { // left of the picture
+    {{12, 22}, {20, 4}, {10, 8}, {M + 10, 8}, {25, 2}, {19, 14}},
+    {{22, 0}, {9, 14}, {15, 14}, {18, 8}, {6, 10}, {10, 26}},
+    {{M + 21, 2}, {M + 18, 16}, {M + 13, 12}, {M + 12, 6}, {M + 20, 2}, {M + 3, 6}},
+    {{M + 13, 20}, {M + 15, 16}, {M + 20, 2}, {8, 10}, {M + 6, 18}, {20, 10}},
+    {{M + 8, 16}, {17, 0}, {13, 10}, {13, 4}, {M + 4, 16}, {17, 8}},
+    {{4, 8}, {M + 15, 18}, {2, 14}, {21, 4}, {M + 13, 22}, {17, 8}},
+    {{9, 14}, {M + 6, 10}, {6, 6}, {21, 0}, {8, 10}, {M + 11, 14}},
+    {{9, 14}, {13, 18}, {19, 18}, {17, 18}, {M + 9, 0}, {0, 14}},
+    {{9, 14}, {9, 14}, {M + 10, 0}, {17, 2}, {M + 11, 14}, {M + 7, 18}},
+    {{9, 14}, {9, 14}, {9, 14}, {9, 14}, {16, 18}, {M + 20, 22}},
+    {{4, 20}, {6, 20}, {9, 14}, {9, 14}, {20, 8}, {22, 8}},
+    {{4, 22}, {6, 22}, {20, 22}, {9, 14}, {12, 26}, {14, 26}},
+    {{24, 8}, {26, 8}, {20, 24}, {22, 24}, {28, 16}, {30, 16}},
+    {{24, 14}, {26, 10}, {28, 10}, {22, 26}, {24, 26}, {22, 26}},
+  }, { // right of it
+    {{M + 11, 6}, {M + 22, 0}, {10, 26}, {20, 10}, {26, 10}, {28, 10}},
+    {{10, 26}, {M + 5, 8}, {16, 2}, {20, 12}, {22, 12}, {24, 12}},
+    {{M + 6, 18}, {7, 8}, {5, 16}, {20, 14}, {28, 8}, {30, 8}},
+    {{4, 18}, {9, 2}, {M + 24, 0}, {M + 6, 2}, {M + 4, 2}, {28, 16}},
+    {{2, 10}, {M + 13, 12}, {M + 15, 10}, {M + 13, 22}, {M + 6, 2}, {M + 4, 2}},
+    {{2, 12}, {M + 8, 12}, {M + 10, 24}, {M + 20, 4}, {22, 4}, {M + 6, 2}},
+    {{M + 18, 12}, {M + 4, 4}, {0, 14}, {19, 2}, {20, 2}, {15, 16}},
+    {{6, 20}, {M + 13, 22}, {M + 9, 18}, {M + 8, 16}, {8, 16}, {M + 8, 22}},
+    {{14, 0}, {M + 22, 2}, {14, 20}, {22, 4}, {8, 22}, {M + 12, 0}},
+    {{4, 4}, {8, 24}, {15, 16}, {M + 10, 14}, {M + 4, 18}, {17, 0}},
+    {{4, 6}, {25, 0}, {M + 15, 14}, {7, 4}, {18, 18}, {M + 21, 6}},
+    {{6, 2}, {M + 19, 6}, {16, 10}, {2, 14}, {11, 4}, {9, 18}},
+    {{17, 8}, {M + 17, 2}, {2, 14}, {20, 6}, {7, 14}, {14, 18}},
+    {{M + 16, 2}, {M + 15, 10}, {M + 20, 2}, {M + 10, 8}, {12, 6}, {M + 18, 6}},
+  },
+};
+static void wall_source(int *x, int *y) { // x in the tilemap, y on the screen
+  if (*x >= 0 && *x < 256) return;
+  int at = *x < 0 ? *x + MAX_EXTRA : *x - 256;
+  int line = (*y + g.bgvofs[1]) & 255; // two players have a wall each, 256 lines apart
+  if (at < 0 || at >= MAX_EXTRA || line >= WALL_ROWS * 16) { *x = mirror(*x); return; }
+  const u8 *piece = k_wall[*x > 0][line / 16][at / 16];
+  *x = (piece[0] % M) * 8 + (piece[0] >= M ? 15 - at % 16 : at % 16);
+  *y += piece[1] * 8 + line % 16 - line;
+}
 static int fold(int d, int n) { d %= 2 * n; return d < n ? d : 2 * n - 1 - d; } // 0..n-1 and back
 
 // The stage of the player select screen, in coordinates of its tilemap: a crowd on the
@@ -221,8 +267,9 @@ static bool garage_source(int bg, int *x, int *y) {
   int at = *x + h;
   if (!shop) {
     if (bg != 1) return at >= 0 && at < 256;
-    *x = mirror(at) - h;
     if (s_whole_wall) *y = *y - 1 - g.bgvofs[1];
+    wall_source(&at, y);
+    *x = at - h;
     return true;
   }
   if (!(g.tm & 2)) return false; // above and below the shop
@@ -289,7 +336,7 @@ bool wide_source(int bg, int *x, int *y) {
       return true;
     }
     case S_WALL:
-      *x = mirror(*x);
+      wall_source(x, y); // these screens do not scroll sideways
       return bg == 1;
     case S_GARAGE: return garage_source(bg, x, y);
     case S_COURSES: // a grid of photos
