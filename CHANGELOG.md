@@ -10,6 +10,12 @@ Newest first. The version is in `VERSION`.
   on along the stage. Both sides were mirror images before, with a black bar through the crowd.
 - Races in a wide picture: the puff of smoke that drifts over a track, and what other tracks have in its place, is
   shown once and crosses the whole screen. It came back every 256 columns before, so the same one could be seen twice.
+- Vibration: the controller knocks while the bike rattles over rough ground, like the brown bricks of the first track.
+- Controls page of the settings: its first row switches between player 1 and player 2, and each of them chooses the
+  keyboard or one of the controllers. "Automatic" is as before: a free controller, and the keyboard. Up to four
+  controllers are seen, and any of them works in the menu.
+- The second keyboard layout, for two players on one keyboard, has keys of its own from the start: I, J, K, L and the
+  keys around F. It was empty before.
 
 ## 0.0.5 - online from the menu, every track raced
 - Online games start from the settings menu: a new page to host or to join, with the address typed, pasted or entered

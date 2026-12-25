@@ -5,7 +5,7 @@
 #include <string.h>
 #include "font.h"
 
-typedef enum { K_BOOL, K_INT, K_ASPECT, K_LOOK, K_SLOT, K_DEVICE, K_BIND, K_ACTION, K_TEXT, K_LESSON } Kind;
+typedef enum { K_BOOL, K_INT, K_ASPECT, K_LOOK, K_SLOT, K_DEVICE, K_BIND, K_PLAYER, K_ACTION, K_TEXT, K_LESSON } Kind;
 typedef struct {
   MenuId id;
   Kind kind;
@@ -39,7 +39,8 @@ static const Item k_sound[] = {
   SWITCH(M_GUITAR, menu_sound, "Menu guitar", "Off", "On", "Riffs while you are in here."),
 };
 static const Item k_controls[] = {
-  OTHER(M_DEVICE, K_DEVICE, "Device", "Both controllers use the same buttons."),
+  OTHER(M_PLAYER, K_PLAYER, "Controls of", "The rows below are theirs."),
+  OTHER(M_DEVICE, K_DEVICE, "Device", NULL),
   BUTTON(BTN_B, "Speed up", "Also confirms in the game's menus."),
   BUTTON(BTN_X, "Brake", NULL),
   BUTTON(BTN_LEFT, "Steer left", NULL), BUTTON(BTN_RIGHT, "Steer right", NULL),
@@ -51,13 +52,13 @@ static const Item k_controls[] = {
   BUTTON(BTN_UP, "Lean forward", "Land sooner after a jump."),
   BUTTON(BTN_START, "Pause", "Also confirms in the game's menus."),
   BUTTON(BTN_SELECT, "Select", "Moves the choice at the title, nothing else."),
-  OTHER(M_DEFAULTS, K_ACTION, "Restore defaults", "For the device chosen above."),
+  OTHER(M_DEFAULTS, K_ACTION, "Restore defaults", "For the keys or buttons listed here."),
 };
 static const Item k_game[] = {
   OTHER(M_CONTINUE, K_ACTION, "Back to the game", "Crank it up and ride."),
   OTHER(M_SAVE, K_SLOT, "Save state", "Left and right choose the slot."),
   OTHER(M_LOAD, K_SLOT, "Load state", "Left and right choose the slot."),
-  SWITCH(M_RUMBLE, rumble, "Vibration", "Off", "On", "Crashes, hits and turbos shake the controller."),
+  SWITCH(M_RUMBLE, rumble, "Vibration", "Off", "On", "Crashes, hits, turbos and rough ground\nshake the controller."),
   SWITCH(M_RESUME, auto_resume, "Continue at next start", "Off", "On", "Saves when you quit and goes on from there."),
   SWITCH(M_HINT, menu_hint, "Hint at the start", "Off", "On", "How to open this menu, for a few seconds."),
   OTHER(M_RESET, K_ACTION, "Restart the console", "Goes back to the title. Saved states stay."),
@@ -114,7 +115,6 @@ static const char *const k_look_help[LOOKS] = {
   "Every pixel of the console, clean and square.", "Pixels that blend into each other.",
   "Steps become lines, a bit like a cartoon.", "The glow and the lines of a picture tube.",
   "Curved glass, stronger lines and more glow."};
-static const char *const k_devices[] = {"Keyboard, player 1", "Keyboard, player 2", "Controllers"};
 
 static MenuHost s_host;
 static bool s_open, s_waiting;
@@ -122,7 +122,9 @@ static MenuOnline s_online;
 static char s_status[400];
 static bool s_typing;      // the address
 static char s_typed[64];
-static int s_tab, s_sel[TABS], s_device = 2;
+static int s_tab, s_sel[TABS];
+static int s_player;       // whose controls the page shows
+static int s_device;       // and which of them: 0, 1 a layout of the keyboard, 2 the buttons of the controllers
 static Uint32 s_wait_until, s_opened, s_moved;
 static const Item *s_sure; // an action that asks for a second press
 static char s_message[128];
@@ -188,6 +190,16 @@ void menu_pad_type(SDL_GameControllerType type) {
 }
 
 // ---- controls ----------------------------------------------------------------------------
+// The page lists what the chosen player plays with: keys, or the buttons that all controllers
+// share. "Automatic" is both, and shows those of what was used last. Player 2 has the second
+// layout of the keyboard while player 1 is on it as well.
+static void find_device(void) {
+  if (s_waiting) return; // not under the feet of a new key
+  int device = s_player ? s_host.cfg->player2_device : s_host.cfg->player1_device;
+  if (device >= DEVICE_PAD || (device == DEVICE_AUTO && s_by_pad)) s_device = 2;
+  else s_device = s_player && s_host.cfg->player1_device < DEVICE_PAD;
+}
+
 static char *binding(int device, int button) {
   return device == 2 ? s_host.cfg->pad[button] : s_host.cfg->key[device][button];
 }
@@ -224,6 +236,7 @@ static bool reserved(SDL_Keycode k) {
 }
 
 bool menu_pad_button(const char *name) {
+  find_device();
   if (!s_waiting) return false;
   if (s_device == 2) bind_to(name);
   else if (!strcmp(name, "b")) s_waiting = false;
@@ -323,7 +336,13 @@ static void change(const Item *it, int dir, bool around) {
     }
     case K_LOOK: s_host.cfg->smooth = step_to(s_host.cfg->smooth, dir, 0, LOOKS - 1, 1, true); break;
     case K_SLOT: *s_host.slot = step_to(*s_host.slot, dir, 0, 9, 1, true); return;
-    case K_DEVICE: s_device = step_to(s_device, dir, 0, 2, 1, true); return;
+    case K_PLAYER: s_player ^= 1; return;
+    case K_DEVICE: {
+      int *device = s_player ? &s_host.cfg->player2_device : &s_host.cfg->player1_device, pads = 2; // two are always offered
+      for (int k = pads; k < MAX_PADS; k++) if (s_host.controller(k)) pads = k + 1;
+      *device = step_to(*device, dir, 0, DEVICE_PAD + pads - 1, 1, true);
+      break;
+    }
     case K_LESSON: s_sel[s_tab] = step_to(s_sel[s_tab], dir, 0, k_tabs[s_tab].count - 1, 1, true); s_moved = SDL_GetTicks(); return;
     default: return;
   }
@@ -356,6 +375,7 @@ static void confirm(const Item *it) {
 }
 
 void menu_input(MenuInput in) {
+  find_device();
   if (s_waiting) return;
   if (s_typing) { type_by_pad(in); return; }
   const Item *it = selected();
@@ -380,6 +400,7 @@ void menu_input(MenuInput in) {
 
 bool menu_key(SDL_Keycode key, Uint16 mod) {
   s_by_pad = false;
+  find_device();
   if (s_waiting) {
     if (key == SDLK_ESCAPE || key == SDLK_F1) s_waiting = false;
     else if (s_device != 2) {
@@ -624,7 +645,13 @@ static const char *value_of(const Item *it, char *buf, size_t n) {
     case K_ASPECT: return s_host.cfg->aspect;
     case K_LOOK: return g_look_names[s_host.cfg->smooth];
     case K_SLOT: snprintf(buf, n, "Slot %d%s", *s_host.slot, s_host.slot_used(*s_host.slot) ? "" : ", empty"); return buf;
-    case K_DEVICE: return k_devices[s_device];
+    case K_PLAYER: return s_player ? "Player 2" : "Player 1";
+    case K_DEVICE: {
+      int device = s_player ? s_host.cfg->player2_device : s_host.cfg->player1_device;
+      if (device < DEVICE_PAD) return device == DEVICE_AUTO ? "Automatic" : "Keyboard";
+      snprintf(buf, n, "Controller %d", device - DEVICE_PAD + 1);
+      return buf;
+    }
     case K_BIND: {
       if (s_waiting && it == selected()) return s_device == 2 ? "Press a button" : "Press a key";
       const char *name = binding(s_device, it->button);
@@ -755,6 +782,7 @@ static void tabs(void) {
 void menu_draw(Uint32 *argb) {
   s_px = argb;
   if (s_waiting && SDL_TICKS_PASSED(SDL_GetTicks(), s_wait_until)) s_waiting = false;
+  find_device();
   static Uint32 back[MENU_W * MENU_H]; // never changes
   if (!back[0]) { s_px = back; wall(); s_px = argb; }
   memcpy(argb, back, sizeof back);
@@ -765,7 +793,7 @@ void menu_draw(Uint32 *argb) {
 
   tabs();
 
-  int n = k_tabs[s_tab].count, h = SDL_min(14, 140 / n);
+  int n = k_tabs[s_tab].count, h = SDL_min(14, 144 / n);
   const bool play = k_tabs[s_tab].items == k_play;
   if (play) { row(selected(), 51, 12); lessons(k_lessons[s_sel[s_tab]]); }
   else for (int i = 0; i < n; i++) row(&k_tabs[s_tab].items[i], 51 + i * h, h);
@@ -778,10 +806,11 @@ void menu_draw(Uint32 *argb) {
   else if (s_waiting) snprintf(help, sizeof help, "Esc%s: leave it as it is.", s_device == 2 ? " or wait" : "");
   else if (s_typing) snprintf(help, sizeof help, "%s", s_by_pad ? "Up, down: change   Right: add   Left: delete" : "Type it, or paste it with Ctrl+V.");
   else if (it->kind == K_LOOK) snprintf(help, sizeof help, "%s", k_look_help[s_host.cfg->smooth]);
+  else if (it->kind == K_DEVICE) s_host.plays_with(s_player, help, sizeof help);
   else if (it->help) snprintf(help, sizeof help, "%s", it->help);
   char *second = strchr(help, '\n');
   if (second) *second++ = 0;
-  if (n > 12) text_middle(196, help, k_plain); // no room for more
+  if (n > 12) text_middle(198, help, k_plain); // no room for more
   else {
     text_middle(second ? 188 : 193, help, k_plain);
     if (second) text_middle(198, second, k_plain);

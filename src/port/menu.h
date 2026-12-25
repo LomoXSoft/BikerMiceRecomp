@@ -11,7 +11,7 @@ enum { MENU_W = 256, MENU_H = 224 };
 typedef enum {
   M_FULLSCREEN, M_WINDOW, M_ASPECT, M_PIXELS, M_LOOK, M_INTEGER, M_VSYNC, M_INTERPOLATE, M_SPRITES, M_ART,
   M_VOLUME, M_MUSIC, M_GUITAR,
-  M_DEVICE, M_BIND, M_DEFAULTS,
+  M_DEVICE, M_BIND, M_DEFAULTS, M_PLAYER,
   M_CONTINUE, M_SAVE, M_LOAD, M_RUMBLE, M_RESUME, M_HINT, M_RESET, M_QUIT,
   M_HOST, M_JOIN, M_ADDRESS, M_DELAY, M_LEAVE,
   M_LESSON
@@ -23,6 +23,8 @@ typedef struct {
   void (*apply)(MenuId id);  // a setting has changed, or an action was chosen
   bool (*slot_used)(int slot);
   void (*sound)(Riff id);
+  const char *(*controller)(int n);                         // name of the controller plugged in as number n, from 0; NULL: none
+  void (*plays_with)(int player, char *text, size_t size);  // what that comes to at the moment, in one line
 } MenuHost;
 
 typedef enum { MENU_UP, MENU_DOWN, MENU_LEFT, MENU_RIGHT, MENU_OK, MENU_BACK, MENU_PREV_TAB, MENU_NEXT_TAB } MenuInput;

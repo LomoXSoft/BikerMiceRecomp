@@ -26,7 +26,9 @@ static const Field k_fields[] = {
   F(auto_resume, T_BOOL, 0, 1, "save on exit and continue there on the next start"),
   F(menu_hint, T_BOOL, 0, 1, "say at the start how to open the settings menu"),
   F(menu_sound, T_BOOL, 0, 1, "guitar in the settings menu"),
-  F(rumble, T_BOOL, 0, 1, "controllers shake with crashes, hits, landings and turbos"),
+  F(rumble, T_BOOL, 0, 1, "controllers shake with crashes, hits, landings, turbos and rough ground"),
+  F(player1_device, T_INT, 0, DEVICE_PAD + MAX_PADS - 1, "what player 1 plays with: 0 = a free controller and the keyboard, 1 = keyboard, 2 = first controller, 3 = second controller, ..."),
+  F(player2_device, T_INT, 0, DEVICE_PAD + MAX_PADS - 1, "the same for player 2"),
   F(rewind_seconds, T_INT, 0, 120, "0 = off; about 2.7 MB per second"),
   F(fast_forward, T_INT, 2, 16, "speed while fast forward is held"),
   F(net_address, T_STR, 0, 0, "host to join, as ADDRESS or ADDRESS:PORT"),
@@ -39,6 +41,7 @@ static void set_str(char *dst, size_t n, const char *src) { snprintf(dst, n, "%s
 
 void config_defaults(Config *c) {
   static const char *const keys[BTN_COUNT] = {"Z", "A", "Right Shift", "Return", "Up", "Down", "Left", "Right", "X", "S", "Q", "W"};
+  static const char *const keys2[BTN_COUNT] = {"F", "R", "Y", "U", "I", "K", "J", "L", "T", "G", "V", "B"};
   static const char *const pads[BTN_COUNT] = {"a", "x", "back", "start", "dpup", "dpdown", "dpleft", "dpright", "b", "y", "leftshoulder", "rightshoulder"};
   memset(c, 0, sizeof *c);
   set_str(c->aspect, sizeof c->aspect, "16:9");
@@ -52,6 +55,7 @@ void config_defaults(Config *c) {
   c->fast_forward = 4;
   for (int b = 0; b < BTN_COUNT; b++) {
     set_str(c->key[0][b], sizeof c->key[0][b], keys[b]);
+    set_str(c->key[1][b], sizeof c->key[1][b], keys2[b]);
     set_str(c->pad[b], sizeof c->pad[b], pads[b]);
   }
 }
@@ -92,6 +96,18 @@ bool config_load(Config *c, const char *path) {
     assign(c, trim(s), trim(eq + 1));
   }
   fclose(f);
+  // the second layout was empty before it had keys of its own
+  bool none = true;
+  for (int b = 0; b < BTN_COUNT; b++) none &= !c->key[1][b][0];
+  if (none) {
+    static Config d;
+    config_defaults(&d);
+    for (int b = 0; b < BTN_COUNT; b++) {
+      bool free = true;
+      for (int o = 0; o < BTN_COUNT; o++) free &= strcmp(c->key[0][o], d.key[1][b]) != 0;
+      if (free) set_str(c->key[1][b], sizeof c->key[1][b], d.key[1][b]);
+    }
+  }
   return true;
 }
 
@@ -105,9 +121,9 @@ bool config_save(const Config *c, const char *path) {
     if (d->type == T_STR) fprintf(f, "%s = %s\n", d->name, (const char *)p);
     else fprintf(f, "%s = %d\n", d->name, d->type == T_BOOL ? *(const bool *)p : *(const int *)p);
   }
-  fprintf(f, "\n# keyboard, SDL key names\n");
+  fprintf(f, "\n# keyboard, SDL key names; p2 is the second layout, for two players on one keyboard\n");
   for (int p = 0; p < 2; p++) for (int b = 0; b < BTN_COUNT; b++) fprintf(f, "p%d.%s = %s\n", p + 1, k_btn[b], c->key[p][b]);
-  fprintf(f, "\n# game controllers, SDL button names; the first pad is player 1, the second player 2\n");
+  fprintf(f, "\n# game controllers, SDL button names, the same for all of them\n");
   for (int b = 0; b < BTN_COUNT; b++) fprintf(f, "pad.%s = %s\n", k_btn[b], c->pad[b]);
   return fclose(f) == 0;
 }

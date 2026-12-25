@@ -3,6 +3,8 @@
 
 enum { BTN_B, BTN_Y, BTN_SELECT, BTN_START, BTN_UP, BTN_DOWN, BTN_LEFT, BTN_RIGHT, BTN_A, BTN_X, BTN_L, BTN_R, BTN_COUNT };
 
+enum { DEVICE_AUTO, DEVICE_KEYBOARD, DEVICE_PAD, MAX_PADS = 4 }; // DEVICE_PAD + n: the controller that was plugged in as number n
+
 typedef struct {
   char rom[1024];
   char net_address[64]; // of the host of the last online game
@@ -10,8 +12,9 @@ typedef struct {
   bool square_pixels;   // false: 8:7 pixels like on a CRT
   bool integer_scale, fullscreen, vsync, no_sprite_limit, new_art, interpolate, auto_resume, menu_hint, menu_sound, rumble;
   int smooth;           // LOOK_* in looks.h; the name is from when it was a switch
+  int player1_device, player2_device; // DEVICE_*: what each player plays with
   int window_scale, volume, music_volume, net_port, net_delay, display_rate, rewind_seconds, fast_forward;
-  char key[2][BTN_COUNT][32]; // SDL key names
+  char key[2][BTN_COUNT][32]; // SDL key names; the second layout is for two players on one keyboard
   char pad[BTN_COUNT][32];    // SDL game controller button names
 } Config;
 

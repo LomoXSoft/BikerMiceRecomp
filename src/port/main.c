@@ -28,7 +28,9 @@ static SDL_Window *s_win;
 static SDL_Renderer *s_ren;
 static SDL_Texture *s_tex, *s_menu_tex, *s_big_tex, *s_glass_tex, *s_glow_tex; // the last three are made when a look needs them
 static SDL_AudioDeviceID s_audio;
-static SDL_GameController *s_pad[2];
+static SDL_GameController *s_pads[MAX_PADS]; // as they were plugged in
+static SDL_GameController *s_pad[2];         // the one of each player, if any
+static int s_layout[2];                      // the keys of each player: a layout of the keyboard, or -1
 static char s_dir[1024], s_ini[1100];
 static const RomInfo *s_info;
 static u8 *s_rom;
@@ -237,10 +239,10 @@ static const char *pad_name(int b) {
   return b < PAD_LT ? SDL_GameControllerGetStringForButton((SDL_GameControllerButton)b)
                     : SDL_GameControllerGetStringForAxis(b == PAD_LT ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
 }
-static bool pad_down(int p, int b) {
-  if (!s_pad[p] || b < 0) return false;
-  if (b < PAD_LT) return SDL_GameControllerGetButton(s_pad[p], (SDL_GameControllerButton)b);
-  return SDL_GameControllerGetAxis(s_pad[p], b == PAD_LT ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 12000;
+static bool pad_down(SDL_GameController *pad, int b) {
+  if (!pad || b < 0) return false;
+  if (b < PAD_LT) return SDL_GameControllerGetButton(pad, (SDL_GameControllerButton)b);
+  return SDL_GameControllerGetAxis(pad, b == PAD_LT ? SDL_CONTROLLER_AXIS_TRIGGERLEFT : SDL_CONTROLLER_AXIS_TRIGGERRIGHT) > 12000;
 }
 
 static void bind_inputs(void) {
@@ -255,31 +257,64 @@ static void bind_inputs(void) {
   }
 }
 
+// Who plays with what. A player who asks for a controller by its number has it alone. "Automatic"
+// is one that nobody asked for, and the keyboard as well. Player 2 has the second layout of the
+// keyboard while player 1 is on it too; the menu shows the same.
+static void deal_devices(void) {
+  const int want[2] = {s_cfg.player1_device, s_cfg.player2_device};
+  bool taken[MAX_PADS] = {false};
+  s_pad[0] = s_pad[1] = NULL;
+  for (int p = 0; p < 2; p++) {
+    int k = want[p] - DEVICE_PAD;
+    if (k >= 0 && k < MAX_PADS && s_pads[k] && !taken[k]) { s_pad[p] = s_pads[k]; taken[k] = true; }
+  }
+  for (int p = 0; p < 2; p++)
+    for (int k = 0; want[p] == DEVICE_AUTO && !s_pad[p] && k < MAX_PADS; k++)
+      if (s_pads[k] && !taken[k]) { s_pad[p] = s_pads[k]; taken[k] = true; }
+  s_layout[0] = want[0] < DEVICE_PAD ? 0 : -1;
+  s_layout[1] = want[1] >= DEVICE_PAD ? -1 : s_layout[0] == 0 ? 1 : 0;
+}
+static const char *controller_name(int n) { return s_pads[n] ? SDL_GameControllerName(s_pads[n]) : NULL; }
+static void plays_with(int p, char *text, size_t size) {
+  int device = p ? s_cfg.player2_device : s_cfg.player1_device, l = s_layout[p];
+  const char *name = s_pad[p] ? SDL_GameControllerName(s_pad[p]) : NULL;
+  if (name && l >= 0) snprintf(text, size, "Now: %.20s + %s", name, l ? "second layout" : "keyboard");
+  else if (name) snprintf(text, size, "Now: %.36s", name);
+  else if (l >= 0 && device == DEVICE_AUTO) snprintf(text, size, "Now: %s. No controller is free.", l ? "second layout" : "keyboard");
+  else if (l >= 0) snprintf(text, size, "Now: %s", l ? "second layout of the keyboard" : "keyboard");
+  else snprintf(text, size, "That controller is not connected.");
+}
+
 static void pad_added(int index) {
   if (!SDL_IsGameController(index)) return;
   SDL_JoystickID id = SDL_JoystickGetDeviceInstanceID(index);
-  for (int p = 0; p < 2; p++)
-    if (s_pad[p] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(s_pad[p])) == id) return;
-  for (int p = 0; p < 2; p++)
-    if (!s_pad[p] && (s_pad[p] = SDL_GameControllerOpen(index))) {
-      notify("Player %d: %s", p + 1, SDL_GameControllerName(s_pad[p]));
+  for (int k = 0; k < MAX_PADS; k++)
+    if (s_pads[k] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(s_pads[k])) == id) return;
+  for (int k = 0; k < MAX_PADS; k++)
+    if (!s_pads[k] && (s_pads[k] = SDL_GameControllerOpen(index))) {
+      deal_devices();
+      int p = s_pad[0] == s_pads[k] ? 1 : s_pad[1] == s_pads[k] ? 2 : 0;
+      if (p) notify("Player %d: %s", p, SDL_GameControllerName(s_pads[k]));
+      else notify("Controller %d: %s", k + 1, SDL_GameControllerName(s_pads[k]));
       return;
     }
 }
 static void pad_removed(SDL_JoystickID id) {
-  for (int p = 0; p < 2; p++)
-    if (s_pad[p] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(s_pad[p])) == id) {
-      SDL_GameControllerClose(s_pad[p]);
-      s_pad[p] = NULL;
+  for (int k = 0; k < MAX_PADS; k++)
+    if (s_pads[k] && SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(s_pads[k])) == id) {
+      SDL_GameControllerClose(s_pads[k]);
+      s_pads[k] = NULL;
     }
+  deal_devices();
 }
 
 static u16 read_player(int p) {
   if (menu_is_open()) return 0; // online the game goes on behind it
   const Uint8 *keys = SDL_GetKeyboardState(NULL);
   u16 v = 0;
+  int l = s_layout[p];
   for (int b = 0; b < BTN_COUNT; b++) {
-    bool down = s_key[p][b] != SDL_SCANCODE_UNKNOWN && keys[s_key[p][b]], held = pad_down(p, s_btn[b]);
+    bool down = l >= 0 && s_key[l][b] != SDL_SCANCODE_UNKNOWN && keys[s_key[l][b]], held = pad_down(s_pad[p], s_btn[b]);
     if (down || held) { v |= 0x8000 >> b; s_in_hand[p] = held; }
   }
   if (s_pad[p]) {
@@ -315,7 +350,7 @@ static void rumble_stop(void) {
   rumble_forget();
   if (!s_rumbling) return;
   s_rumbling = false;
-  for (int p = 0; p < 2; p++) if (s_pad[p]) SDL_GameControllerRumble(s_pad[p], 0, 0, 0);
+  for (int k = 0; k < MAX_PADS; k++) if (s_pads[k]) SDL_GameControllerRumble(s_pads[k], 0, 0, 0);
 }
 
 // ---- states and rewind -------------------------------------------------------------------
@@ -494,6 +529,7 @@ static void apply(MenuId id) {
     case M_VOLUME: play_riff(RIFF_PICK, s_cfg.volume); break; // to hear how loud it is
     case M_MUSIC: play_riff(RIFF_PICK, s_cfg.volume * s_cfg.music_volume / 100); break;
     case M_BIND: case M_DEFAULTS: bind_inputs(); break;
+    case M_DEVICE: rumble_stop(); deal_devices(); break;
     case M_SAVE: case M_LOAD: {
       char slot[4] = {(char)('0' + s_slot), 0};
       if (id == M_SAVE) notify(save_state(slot) ? "Saved to slot %d" : "Could not save slot %d", s_slot);
@@ -505,7 +541,7 @@ static void apply(MenuId id) {
       break;
     }
     case M_RUMBLE: // to feel what it is
-      for (int p = 0; p < 2; p++) if (s_pad[p]) SDL_GameControllerRumble(s_pad[p], s_cfg.rumble * 0x9000, s_cfg.rumble * 0x9000, 250);
+      for (int k = 0; k < MAX_PADS; k++) if (s_pads[k]) SDL_GameControllerRumble(s_pads[k], s_cfg.rumble * 0x9000, s_cfg.rumble * 0x9000, 250);
       break;
     case M_RESET: snes_reset(); rumble_stop(); notify("Reset"); break;
     case M_QUIT: s_quit = true; break;
@@ -525,7 +561,7 @@ static void closed_by(Uint32 pad, SDL_Scancode key) {
   if (s_audio && s_net_state != NET_RUNNING) SDL_ClearQueuedAudio(s_audio);
   for (int p = 0; p < 2; p++)
     for (int b = 0; b < BTN_COUNT; b++)
-      if ((s_btn[b] >= 0 && pad >> s_btn[b] & 1) || (key && s_key[p][b] == key)) s_ignore[p] |= 0x8000 >> b;
+      if ((s_btn[b] >= 0 && pad >> s_btn[b] & 1) || (key && s_layout[p] >= 0 && s_key[s_layout[p]][b] == key)) s_ignore[p] |= 0x8000 >> b;
 }
 
 // Controllers in the menu, once per pass of the main loop.
@@ -538,14 +574,15 @@ static void menu_pads(void) {
     {SDL_CONTROLLER_BUTTON_A, MENU_OK}, {SDL_CONTROLLER_BUTTON_B, MENU_BACK}, {SDL_CONTROLLER_BUTTON_START, MENU_BACK}};
   const Uint32 sticks = 1u << SDL_CONTROLLER_BUTTON_LEFTSTICK | 1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK;
   Uint32 held = 0, stick = 0, ticks = SDL_GetTicks();
-  for (int p = 0; p < 2; p++) {
-    if (!s_pad[p]) continue;
+  for (int n = 0; n < MAX_PADS; n++) { // any of them, also one that no player has
+    SDL_GameController *pad = s_pads[n];
+    if (!pad) continue;
     Uint32 mine = 0;
-    for (int b = 0; b < PAD_COUNT; b++) if (pad_down(p, b)) mine |= 1u << b;
-    int x = SDL_GameControllerGetAxis(s_pad[p], SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(s_pad[p], SDL_CONTROLLER_AXIS_LEFTY);
+    for (int b = 0; b < PAD_COUNT; b++) if (pad_down(pad, b)) mine |= 1u << b;
+    int x = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
     if (abs(x) > 16000 || abs(y) > 16000)
       stick |= 1u << (abs(x) > abs(y) ? (x < 0 ? k[2].b : k[3].b) : (y < 0 ? k[0].b : k[1].b));
-    if (mine) menu_pad_type(SDL_GameControllerGetType(s_pad[p]));
+    if (mine) menu_pad_type(SDL_GameControllerGetType(pad));
     held |= mine;
   }
   Uint32 all = held | stick, pressed = all & ~before;
@@ -702,12 +739,13 @@ int main(int argc, char **argv) {
   SDL_SetTextureBlendMode(s_menu_tex, SDL_BLENDMODE_BLEND);
   SDL_SetTextureScaleMode(s_menu_tex, SDL_ScaleModeNearest);
   net_status();
-  menu_init(&(MenuHost){&s_cfg, &s_slot, apply, slot_used, menu_sound});
+  menu_init(&(MenuHost){&s_cfg, &s_slot, apply, slot_used, menu_sound, controller_name, plays_with});
   if (s_cfg.menu_hint && !test_frames) s_hint_until = SDL_GetTicks() + 7000;
   SDL_AudioSpec want = {.freq = OUT_RATE, .format = AUDIO_S16SYS, .channels = 2, .samples = 512};
   s_audio = SDL_OpenAudioDevice(NULL, 0, &want, NULL, 0);
   if (s_audio) SDL_PauseAudioDevice(s_audio, 0);
   bind_inputs();
+  deal_devices();
   rewind_init();
   char dir[1100];
   snprintf(dir, sizeof dir, "%smusic/", s_dir);

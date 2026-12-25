@@ -66,14 +66,14 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
   picture. The menus fill the screen too, and the race panel sits at its edges.
 - A settings menu inside the game, for controller and keyboard: picture, sound, buttons and keys, save states,
   and how to play, which the game itself never explains
-- Vibration: crashes, hits, landings and turbos
+- Vibration: crashes, hits, landings, turbos and rough ground
 - Picture styles: sharp pixels, smooth, rounded edges, or the glow and lines of a 90s television, flat or curved
 - Motion interpolation for displays of 75 Hz and more
 - Replacement music from your own files
 - Two-player games over the network, with rollback, started from the settings menu
 - Optional removal of the sprites-per-line limit
 - Save states, rewind, fast forward, resume where you left off
-- Keyboard and game controllers, both rebindable
+- Keyboard and game controllers, both rebindable; each player chooses a controller or the keyboard
 
 ## Controls
 
