@@ -303,7 +303,7 @@ bool menu_key(SDL_Keycode key, Uint16 mod) {
 }
 
 // ---- drawing -----------------------------------------------------------------------------
-// The look is that of the game's world, all of it drawn here: a garage wall in a steel frame,
+// The look is that of the game's world, all but the logo drawn here: a garage wall in a steel frame,
 // kerbs like those of the tracks, tyre marks, and a wheel that shows where you are.
 static Uint32 *s_px;
 enum { C_SHADOW = 0xff48104c, C_STEEL = 0xff8890a8, C_STEEL_LIGHT = 0xffd8e0f0, C_STEEL_DARK = 0xff383c54, C_TYRE = 0xff181420,
@@ -413,17 +413,19 @@ static void shape(const float (*p)[2], int n, float ox, float oy, float angle, f
     }
 }
 
-static void guitar(float x, float y, float angle, float size, int strength) { // a flying V
-  static const float body[][2] = {{0, -13}, {8, -10}, {11, 0}, {29, 40}, {18, 45}, {0, 13}, {-18, 45}, {-29, 40}, {-11, 0}, {-8, -10}};
-  static const float neck[][2] = {{-2.6f, -66}, {2.6f, -66}, {2.9f, -8}, {-2.9f, -8}};
-  static const float head[][2] = {{-3, -65}, {-8, -76}, {1, -92}, {7, -74}, {3, -65}};
-  static const float pickup[][2] = {{-6, -1.6f}, {6, -1.6f}, {6, 1.6f}, {-6, 1.6f}};
-  float c = cosf(angle) * size, s = sinf(angle) * size;
-  shape(body, 10, x, y, angle, size, 0xf02060, 0xf8f0ff, strength);
-  shape(head, 5, x, y, angle, size, 0xf02060, 0xf8f0ff, strength);
-  shape(neck, 4, x, y, angle, size, 0x402030, 0xf8b828, strength);
-  for (int i = 0; i < 2; i++) shape(pickup, 4, x - (-4 + i * 9) * s, y + (-4 + i * 9) * c, angle, size, 0x181018, 0xf8e868, strength);
+#ifdef LOGO // taken from the player's own ROM by icon.c; a cross build has none
+extern const int g_logo_w, g_logo_h;
+extern const uint32_t g_logo[];
+static void logo(int y, int strength) {
+  for (int i = 0; i < g_logo_w * g_logo_h; i++) {
+    int at = (MENU_W - g_logo_w) / 2 + i % g_logo_w, down = y + i / g_logo_w;
+    if (g_logo[i] >> 24 && at >= 0 && at < MENU_W && down < MENU_H) {
+      Uint32 *to = &s_px[down * MENU_W + at];
+      *to = mix(*to, g_logo[i], strength) & 0xf0ffffff;
+    }
+  }
 }
+#endif
 
 static void bolt(int x, int y) {
   box(x + 1, y, 3, 5, C_STEEL);
@@ -447,7 +449,9 @@ static void wall(void) {
       int i = (x + y) % 8 - 4, j = (x - y + 800) % 8 - 4;
       if ((i * i + j * j) * 130 < (y - 100) * 11) { Uint32 *to = &s_px[y * MENU_W + x]; *to = mix(*to, 0x7828a0, 90) & 0xf0ffffff; }
     }
-  guitar(172, 134, .95f, .95f, 36); // faint: the text over it comes first
+#ifdef LOGO
+  logo(70, 48); // faint: the text over it comes first
+#endif
   float burst[28][2]; // behind the title
   for (int i = 0; i < 28; i++) {
     float r = i % 2 ? .74f : 1 + .12f * (i * 5 % 7) / 7, a = i * 6.2832f / 28 + .1f;

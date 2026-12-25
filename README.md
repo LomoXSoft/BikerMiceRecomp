@@ -131,9 +131,10 @@ To try it on one computer, start `--host` and `--join 127.0.0.1` in two windows.
 - `src/core/scenery.c` fills the ground that some tracks leave empty, with copies of what the track consists of.
 - `art/` holds the pictures of this project; `tools/art.py` turns them into C during the build.
 - `src/core/dsp.c` tracks which voices belong to the music, so that replaced songs can be left out of the mix.
-- `src/port/menu.c` draws the settings menu and `src/port/riff.c` computes its guitar; neither uses anything of the game.
+- `src/port/menu.c` draws the settings menu and `src/port/riff.c` computes its guitar.
 - `src/port/rumble.c` feels crashes and turbos by watching the riders in work RAM; it never writes to it.
-- `src/port/icon.c` makes the program's icon from the game's art during the build.
+- `src/port/icon.c` runs the game during the build until its logo appears, and makes the program's icon and the
+  picture behind the settings menu from it.
 - `src/port/net.c` runs frames with a guess of the remote input and replays them from a saved state if it was wrong.
 - `config/*.hints` lists entry points that cannot be found statically. To extend it, record a session with
   `headless ROM --interp --input ... --coverage FILE`, then run `recomp.py ROM --hints config/usa.hints --learn FILE`.

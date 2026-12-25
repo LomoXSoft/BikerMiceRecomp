@@ -1,6 +1,7 @@
-// Makes the program's icon from the player's own cartridge dump, during the build: the
-// logo of the game, as it stands alone on the screen before the first round.
-//   makeicon ROM OUT.ico
+// Makes the program's icon and the picture behind the settings menu from the player's own
+// cartridge dump, during the build: the logo of the game, as it stands alone on the screen
+// before the first round.
+//   makeicon ROM OUT.ico OUT.c
 #include <math.h>
 #include <stdio.h>
 #include <string.h>
@@ -40,8 +41,8 @@ static void read_logo(void) { // from the upper left corner of the mode 7 plane
     }
 }
 
-// Square around everything that was drawn; false if there is nothing like a logo.
-static bool find_square(int *left, int *top, int *side) {
+// What is around everything that was drawn; false if there is nothing like a logo.
+static bool find_logo(int *left, int *top, int *w, int *h) {
   int x0 = SIDE, y0 = SIDE, x1 = -1, y1 = -1;
   for (int y = 0; y < SIDE; y++)
     for (int x = 0; x < SIDE; x++)
@@ -51,11 +52,11 @@ static bool find_square(int *left, int *top, int *side) {
         if (y < y0) y0 = y;
         if (y > y1) y1 = y;
       }
-  int w = x1 - x0 + 1, h = y1 - y0 + 1;
-  *side = w > h ? w : h;
-  *left = x0 - (*side - w) / 2;
-  *top = y0 - (*side - h) / 2;
-  return w >= SIDE / 2 && h >= HEIGHT / 2;
+  *left = x0;
+  *top = y0;
+  *w = x1 - x0 + 1;
+  *h = y1 - y0 + 1;
+  return *w >= SIDE / 2 && *h >= HEIGHT / 2;
 }
 
 static double overlap(double a, double b, int cell) { // of [a, b] with a pixel
@@ -108,8 +109,21 @@ static bool write_icon(const char *path, int left, int top, int side) {
   return fclose(f) == 0 && ok;
 }
 
+static bool write_source(const char *path, int left, int top, int w, int h) {
+  FILE *f = fopen(path, "w");
+  if (!f) return false;
+  fprintf(f, "// From the player's ROM, not for distribution.\n#include <stdint.h>\nconst int g_logo_w = %d, g_logo_h = %d;\nconst uint32_t g_logo[] = { // ARGB", w, h);
+  for (int i = 0; i < w * h; i++) {
+    const u8 *c = s_art[top + i / w][left + i % w];
+    fprintf(f, "%s0x%02x%02x%02x%02x,", i % 12 ? "" : "\n", c[3], c[2], c[1], c[0]);
+  }
+  fprintf(f, "\n};\n");
+  bool ok = !ferror(f);
+  return fclose(f) == 0 && ok;
+}
+
 int main(int argc, char **argv) {
-  if (argc != 3) { fprintf(stderr, "usage: makeicon ROM OUT.ico\n"); return 2; }
+  if (argc != 4) { fprintf(stderr, "usage: makeicon ROM OUT.ico OUT.c\n"); return 2; }
   u8 *rom;
   u32 size;
   char err[512];
@@ -120,10 +134,12 @@ int main(int argc, char **argv) {
   g_opt.skip_render = true;
   snes_init(rom, size, info->pal);
   exec_init(image);
-  int left, top, side;
+  int left, top, w, h;
   if (!reach_logo()) { fprintf(stderr, "the logo did not appear\n"); return 1; }
   read_logo();
-  if (!find_square(&left, &top, &side)) { fprintf(stderr, "the logo was not found\n"); return 1; }
-  if (!write_icon(argv[2], left, top, side)) { fprintf(stderr, "cannot write %s\n", argv[2]); return 1; }
+  if (!find_logo(&left, &top, &w, &h)) { fprintf(stderr, "the logo was not found\n"); return 1; }
+  int side = w > h ? w : h;
+  if (!write_icon(argv[2], left - (side - w) / 2, top - (side - h) / 2, side)) { fprintf(stderr, "cannot write %s\n", argv[2]); return 1; }
+  if (!write_source(argv[3], left, top, w, h)) { fprintf(stderr, "cannot write %s\n", argv[3]); return 1; }
   return 0;
 }

@@ -4,7 +4,8 @@ Newest first. The version is in `VERSION`.
 
 ## Next version
 - Settings menu inside the game: F1, or hold L3 + R3. Picture, sound, the keys of both players, the buttons of the
-  controllers, save states, restart and quit. Changes show at once and are kept.
+  controllers, save states, restart and quit. Changes show at once and are kept. Behind it is the game's logo, taken
+  from your own dump during the build.
 - New picture styles, in the menu or with F8: rounded edges, and the glow and lines of a 90s television, either flat or
   stronger and with curved glass.
 - The garage around the shop is there for two players too, one in each half, and in 4:3 and 16:10 it has pictures of its
