@@ -27,9 +27,20 @@ Newest first. The version is in `VERSION`.
   the camera is left out as a whole, not its post alone. An arch or a post painted in front of a fortress wall no
   longer pulls a strip of that wall out into the road.
 - Where one road of the city crosses over another, each view shows the road its rider is on.
+- Fortress, tidied: where the picture cuts a wall down to a stump so that the road behind it shows, has an arch
+  across the road, or draws the top of a wall in steps along a climbing road, the wall is built whole from a
+  piece of it; and the road under such a stump or arch is plain road, not the stump lying flat on it. A wall is
+  no longer cut beside a rider who rides right along it, and that rider is not hidden by it. The camera goes
+  round its rider when the bike backs into a corner, keeps more room from the walls there, and stays out of the
+  spiked panels in a wall.
+- Beach and desert: the sides of a bank or pier that the picture does not show look like the cliff the track has
+  elsewhere. Factory: a machine that stands under a raised road is no longer lifted onto it, and tall thin
+  leftovers along the edges are gone. City: fences and ruined walls stand on one straight line, so from the side
+  their boards and bricks are even.
 - Known limits of this view: no lights and no night; things that are sprites in the game, items and dust, only
   appear when the game's own picture has them; a raised road has pillars but no underside; a rider right at the
-  camera is left out; what stands close to the camera shows large pixels.
+  camera is left out; an arch over a fortress road is left out; what passes close by the camera, a pillar, a
+  house, a ruin beside the road, shows large pixels.
 
 ## 0.1.0 - lights that work, a sea that moves
 - Lighting: what shines in the game now lights what is around it. The lanterns on the fortress walls, the torches on

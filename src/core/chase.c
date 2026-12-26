@@ -29,6 +29,7 @@
 #include "widescreen.h"
 
 enum { PIC_W = 4096, PIC_H = 2048, WORLD = 2048, GRID = 128, PATCH = 16, MAP = 0x10000, LEVEL = 1024, NO_LEVEL = 15 };
+enum { SPIKES = 3, COVERED = 7, SLOPE = 8 }; // kinds of ground: in a fortress, the spikes of a wall; what lies behind something the picture draws in front of it; and the first of those that climb
 enum { GAME = 0x3a, STEP = 0x80, RACING = 6, FIRST_STEP = 6, LAST_STEP = 9, COURSE = 0xa0, PER_STYLE = 6, STYLES = 5 };
 enum { RIDERS = 6, BODY = 0x700, RECORD = 0x50, POSE = 0x00, AT = 0x08, HEIGHT = 0x14, ACT = 0x24, FACING = 0x26, LIFT = 0x4e };
 enum { AHEAD = 8, SUNK = 3, MIRRORED = 0x40, JUMP = 48, FLOATS = 3 };
@@ -112,15 +113,18 @@ static inline int standing(float u, float v) { // the colour of what stands at a
   if (u < 0 || v < 0 || u >= PIC_W || v >= PIC_H) return -1;
   return s_up[(int)v * PIC_W + (int)u];
 }
-// The point of the ground that a place of the picture shows.
+// The point of the ground that a place of the picture shows. If the ground there is higher
+// than what the picture shows, it is a raised road, and the place is under it.
 static void foot(float u, float v, float *x, float *y, float *h) {
+  float under = 0;
   *h = 0;
   for (int i = 0; i < 3; i++) {
-    float d = v - LEVEL + *h;
+    float d = v - LEVEL + (under = *h);
     *x = u * 0.5f - d;
     *y = u * 0.5f + d;
     *h = high(*x, *y);
   }
+  if (*h - under >= PATCH) *h = under;
 }
 
 // The same from what the picture is known to show: the ground at a row of a column, or
@@ -375,12 +379,12 @@ static int root(int *of, int i) {
 // runs one of the two ways the track does, half a row up or down for each column. Where most
 // columns around agree on such a line, all of them stand on it. Where they do not, the thing
 // runs away from the picture's side, one board behind the other, and each stands on its own foot.
-enum { AROUND_HERE = 12, AGREE = 6, NEAR_LINE = 3, RAIL = 28, SLIVER = 6, MAST = 28, FURTHER = 24, APART = 6, POSTS = 4 };
+enum { AROUND_HERE = 12, AGREE = 6, NEAR_LINE = 3, RAIL = 28, SLIVER = 6, MAST = 28, THIN = 8, FURTHER = 24, APART = 6, POSTS = 4 };
 static bool small_things(const int *first) {
   typedef struct { int left, right, foot, from, to, runs, top, arm; } Thing;
   int *of = malloc((s_runs + 1) * sizeof *of), *next = malloc((s_runs + 1) * sizeof *next);
   Thing *th = malloc((s_runs + 1) * sizeof *th);
-  static int low[PIC_W], fit[PIC_W];
+  static int low[PIC_W], fit[PIC_W], twice[PIC_W]; // twice: the row of the line at a column, by halves
   if (!of || !th || !next) { free(of); free(th); free(next); return false; }
   for (int i = 0; i < s_runs; i++) of[i] = i;
   for (int u = 0; u + 1 < PIC_W; u++)
@@ -429,7 +433,7 @@ static bool small_things(const int *first) {
     const Thing *t = &th[root(of, i)];
     Run *r = &s_run[i];
     if (!ONE(t)) continue;
-    if (s_edged && t->right - t->left < SLIVER && t->foot - t->top >= MAST) { // a sliver that the tidying of the edges left over
+    if (s_edged && t->foot - t->top >= MAST && (t->right - t->left < SLIVER || t->foot - t->top >= THIN * (t->right - t->left + 1))) { // a sliver that the tidying of the edges left over
       r->rows = 0;
       continue;
     }
@@ -463,7 +467,7 @@ static bool small_things(const int *first) {
         const int line = top[2] > -(1 << 30) ? top[2] : top[0];
         for (int k = u - AROUND_HERE; k <= u + AROUND_HERE; k++)
           if (k >= t->left && k <= t->right && low[k] >= 0 && abs(2 * low[k] - way * k - line) <= NEAR_LINE) agree++;
-        if (agree > best) best = agree, fit[u] = (line + way * u + 1) >> 1;
+        if (agree > best) best = agree, fit[u] = (line + way * u + 1) >> 1, twice[u] = line + way * u;
       }
       if (best >= AGREE && 2 * best >= columns) continue;
       // A fence of posts with a band between them: only the posts reach the ground, a few
@@ -487,7 +491,7 @@ static bool small_things(const int *first) {
           if (abs(off) <= NEAR_LINE) agree++, posts += k - last > APART, last = k;
           hang += off >= -NEAR_LINE && off <= 2 * RAIL;
         }
-        if (posts >= 2 && agree >= POSTS && hang >= columns - 2 && agree > best) best = agree, fit[u] = (line + way * u + 1) >> 1;
+        if (posts >= 2 && agree >= POSTS && hang >= columns - 2 && agree > best) best = agree, fit[u] = (line + way * u + 1) >> 1, twice[u] = line + way * u;
       }
     }
     for (int i = t->runs; i >= 0; i = next[i]) {
@@ -495,7 +499,7 @@ static bool small_things(const int *first) {
       const int to = fit[r->column];
       if (to < r->base || r->base < to - RAIL) continue;
       float h;
-      stand((float)r->column, (float)to, &r->x, &r->y, &h);
+      stand((float)r->column, twice[r->column] * 0.5f, &r->x, &r->y, &h); // on the line itself, not on its rows: those are a stair
       r->h = h + (float)(to - r->foot);
       r->base = (s16)to;
     }
@@ -580,6 +584,12 @@ static void hollow(void) {
       const u8 *seen = s_seen + u;
       if (!up[v * PIC_W] || seen[v * PIC_W] || !blank(up[v * PIC_W]) || (v + 1 < PIC_H && up[(v + 1) * PIC_W])) continue;
       for (int r = v; r >= 0 && up[r * PIC_W] && !seen[r * PIC_W] && blank(up[r * PIC_W]); r--) up[r * PIC_W] = 0;
+    }
+  for (int u = 0; u < PIC_W; u++) // nor does the nothing on top of a thing: a wall is no higher for the empty tiles above it
+    for (int v = 0, open = 1; v < PIC_H; v++) {
+      u8 *at = s_up + v * PIC_W + u;
+      if (*at && open && !s_seen[v * PIC_W + u] && blank(*at)) *at = 0;
+      open = !*at;
     }
 }
 
@@ -1017,6 +1027,9 @@ enum { PIECE = 64, PIECE_H = 128, COPING = 9, LOW_WALL = 40, ALIKE = 64, SKIPPED
 typedef struct { u32 at; int h; bool along_x; } Piece; // where its pixels are, a column after the other, each from its foot up and 0 where it has none; how high it is; and the way its edge ran. The picture draws the other way as in a mirror
 static Piece s_wall, s_skirt;
 static inline bool is_ground(int cx, int cy) { return cx >= 0 && cy >= 0 && cx < GRID && cy < GRID && (g.wram[MAP + cy * GRID + cx] & 15); }
+// Ground of the fortress that lies behind something the picture draws in front of it. Some
+// of its tracks have a kind of ground for that, the others have road without a level there.
+static inline bool covered(int c) { return (g.wram[MAP + c] & 15) == COVERED || (s_walled && g.wram[MAP + c] == (NO_LEVEL << 4 | 1)); }
 // What a column of the picture has from a row on, up or down: the nearest first, over gaps
 // no longer than this. Gives how far it reaches. clear: the colour of nothing is a gap, too.
 static int column_from(int u, int row, int step, int gap, bool clear, u8 *out) {
@@ -1174,6 +1187,101 @@ static bool far_rails(const int *first) {
       }
   return true;
 }
+// The far wall of the fortress, where the picture has something in front of it and one with
+// it: an arch over the road, a post. A column of that reaches down over the road, and took
+// the wall behind it along; and beside those the arch goes on up the wall as if painted on
+// it. So does the top of an arch that begins at the wall: there the wall is higher than a
+// wall is, beside ground that the map says lies behind something. And where another road
+// runs behind the wall, the picture has it cut down to a jagged stump, like the near wall,
+// so that the other road can be seen: there it is lower than a wall. And along a road that
+// climbs, the picture has the top of the wall in steps, each of them level in the picture
+// and so not level at all. And where the stump of a near wall is in front of the wall, the
+// picture has nothing of it. From such columns on to both sides, as far as the wall is not
+// what the piece is, it is built from the piece like the near wall, and what the picture
+// has there goes.
+enum { ALL_BUT = 15, PLAIN_AGAIN = 8, MEND_MOST = 192, AT_FOOT = 3, HIGHER = 3, LOWER = 6 };
+static bool mend(const int *first) {
+  static u8 alike[WORLD], seed[WORLD], again[WORLD], column[PIECE_H];
+  for (int way = 0; way < 2; way++)
+    for (int line = 1; line < GRID - 1; line++)
+      for (int c = 1; c < GRID - 1;) {
+#define EDGE(c) (way ? is_ground(c, line) && !is_ground(c, line - 1) : is_ground(line, c) && !is_ground(line + 1, c))
+        if (!EDGE(c)) { c++; continue; }
+        const int c0 = c;
+        while (c < GRID - 1 && EDGE(c)) c++;
+#undef EDGE
+        const int a0 = c0 * PATCH, a1 = c * PATCH;
+        bool any = false;
+        if (c - c0 < 2) continue; // a step of an edge that runs aslant: the picture has one straight wall there
+#define AT(a) (s_pixels_up + s_wall.at + (size_t)(s_wall.along_x == (way != 0) ? (a) & (PIECE - 1) : PIECE - 1 - ((a) & (PIECE - 1))) * s_wall.h)
+#define X(a) (way ? (a) : (line + 1) * PATCH)
+#define Y(a) (way ? line * PATCH : (a))
+#define ROW(a) (((Y(a) - X(a)) >> 1) + LEVEL - s_high[Y(a) * WORLD + X(a) - !way] / 2) // where the wall meets the road
+        for (int a = a0; a < a1; a++) {
+          const int u = X(a) + Y(a), row = ROW(a);
+          const u8 *is = AT(a);
+          int same = 0, top = 0;
+          column_from(u, row - 1, -1, 0, false, column);
+          for (int k = 0; k < s_wall.h; k++) {
+            const bool one = (column[k] ? g.cgram[column[k]] : 0xffff) == (is[k] ? g.cgram[is[k]] : 0xffff);
+            same += one, top += one && k >= s_wall.h - COPING;
+          }
+          bool stands = false, over = false; // a wall the picture has, but no run of it at its foot, is no wall here either
+          const int kind = g.wram[MAP + (way ? line * GRID + a / PATCH : a / PATCH * GRID + line)] & 15;
+          seed[a] = again[a] = 0;
+          for (int j = first[u]; j < first[u + 1]; j++) {
+            if (s_run[j].turns || !s_run[j].rows || abs(s_run[j].base - row) > AT_FOOT) continue;
+            stands = true;
+            // The wall ends where its coping is. What the picture has on top of that is the stump of
+            // the near wall of another road, behind this one.
+            if (top >= COPING - 1 && s_run[j].rows > s_wall.h + s_run[j].foot - row) s_run[j].rows = (s16)(s_wall.h + s_run[j].foot - row);
+            if (s_run[j].foot - s_run[j].base > LIFTED || s_run[j].rows + LOWER <= s_wall.h) seed[a] = 1, any = true;
+            if (s_run[j].rows >= s_wall.h + HIGHER && covered(way ? line * GRID + a / PATCH : a / PATCH * GRID + line)) over = true;
+          }
+          alike[a] = stands && same * 16 >= s_wall.h * ALL_BUT;
+          if ((over || kind >= SLOPE || !stands) && !alike[a]) seed[a] = 1, any = true;
+        }
+        for (int a = a0; any && a < a1; a++) {
+          if (!seed[a]) continue;
+          for (int on = -1; on <= 1; on += 2) {
+            int last = a;
+            for (int at = a, plain = 0, n = 0; at >= a0 && at < a1 && plain < PLAIN_AGAIN && n < MEND_MOST; at += on, n++)
+              if (alike[at] && !seed[at]) plain++;
+              else plain = 0, last = at;
+            for (int at = a; at != last + on; at += on) again[at] = 1;
+          }
+        }
+        for (int a = a0; any && a < a1; a++) {
+          if (!again[a]) continue;
+          int end = a, before = -1, after = -1; // the picture's own columns on either side of the stretch
+          while (end < a1 && again[end]) end++;
+          for (int side = 0; side < 2; side++) {
+            const int beside = side ? end : a - 1;
+            if (beside < a0 || beside >= a1) continue;
+            for (int j = first[X(beside) + Y(beside)]; j < first[X(beside) + Y(beside) + 1]; j++)
+              if (!s_run[j].turns && s_run[j].rows && abs(s_run[j].base - ROW(beside)) <= AT_FOOT) *(side ? &after : &before) = j;
+          }
+          // It stands where they do, a hair off the edge, and joins them: the one before runs up
+          // to its first column, and its last column up to the one after.
+          const int by = before >= 0 ? before : after, at = before >= 0 ? a - 1 : end;
+          const float ox = by < 0 ? 0 : s_run[by].x - X(at), oy = by < 0 ? 0 : s_run[by].y - Y(at);
+          if (before >= 0) s_run[before].dx = X(a) + ox - s_run[before].x, s_run[before].dy = Y(a) + oy - s_run[before].y;
+          for (; a < end; a++) {
+            const int u = X(a) + Y(a), row = ROW(a);
+            const float x = X(a) + ox, y = Y(a) + oy;
+            const bool last = a == end - 1 && after >= 0;
+            for (int j = first[u]; j < first[u + 1]; j++)
+              if (!s_run[j].turns && abs(s_run[j].base - row) <= AT_FOOT) s_run[j].rows = 0;
+            if (!built(x, y, s_high[Y(a) * WORLD + X(a) - !way] * 0.5f, last ? s_run[after].x - x : way ? 1.0f : 0.0f, last ? s_run[after].y - y : way ? 0.0f : 1.0f, AT(a), s_wall.h, 0, 0, COPING)) return false;
+          }
+        }
+#undef AT
+#undef X
+#undef Y
+#undef ROW
+      }
+  return true;
+}
 // What the picture does not have: along the edge of the ground, from the middle of each
 // patch's side to the middle of the next, so that an edge that the map has as a stair is
 // straight. With the ground to the left of the way it runs. The wall or the rail where the
@@ -1230,11 +1338,112 @@ static bool walls(int low, bool trim) {
   return true;
 }
 
+// The fortress has ground that lies behind what the picture draws in front of it: the stump
+// of the near wall, which is cut away so that the road can be seen, and an arch over the
+// road. The map says which (riders there go behind that drawing), and the picture has no road
+// there, or half of one under a jagged stump. From behind it would all lie flat on the road.
+// Such ground gets the road next to it instead: from the nearest road that is not behind
+// anything, as in a mirror at the line between them, and to and fro as far as that road goes.
+enum { MIRROR_MOST = 12, AT_END = 4 };
+static void uncover(void) {
+  static const s8 k_way[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+  static u8 way[GRID * GRID], far[GRID * GRID], wide[GRID * GRID]; // which way the road is, how many patches away, and how many of them it is wide there
+  const u8 *map = g.wram + MAP;
+  bool any = false;
+#define HIGH(c) s_high[((c) / GRID * PATCH + PATCH / 2) * WORLD + (c) % GRID * PATCH + PATCH / 2]
+  for (int c = 0; c < GRID * GRID; c++) {
+    way[c] = 4, far[c] = 255;
+    if (!covered(c)) continue;
+    for (int w = 0; w < 4; w++) {
+      int x = c % GRID, y = c / GRID, n = 0, room = 0;
+      for (;;) {
+        x += k_way[w][0], y += k_way[w][1], n++;
+        if (x < 0 || y < 0 || x >= GRID || y >= GRID || n >= far[c]) { n = 0; break; }
+        const int to = y * GRID + x;
+        if (covered(to) && HIGH(to) == HIGH(c)) continue;
+        if ((map[to] & 15) != 1 || covered(to) || HIGH(to) != HIGH(c)) n = 0; // no road there, or higher or lower
+        break;
+      }
+      if (!n) continue;
+      for (; room < MIRROR_MOST && x >= 0 && y >= 0 && x < GRID && y < GRID && (map[y * GRID + x] & 15) == 1 && !covered(y * GRID + x) && HIGH(y * GRID + x) == HIGH(c); room++) x += k_way[w][0], y += k_way[w][1];
+      way[c] = (u8)w, far[c] = (u8)n, wide[c] = (u8)room, any = true;
+    }
+  }
+  if (!any) return;
+  for (int v = 0; v < PIC_H; v++)
+    for (int u = 0; u < PIC_W; u++) {
+      const int seen = s_seen[v * PIC_W + u];
+      if (!seen) continue;
+      const float h = (seen - 1) * 2.0f, d = (float)(v - LEVEL) + h;
+      float x = u * 0.5f - d, y = u * 0.5f + d;
+      if (x < 0 || y < 0 || x >= WORLD || y >= WORLD) continue;
+      const int c = ((int)y / PATCH) * GRID + (int)x / PATCH, w = way[c];
+      if (w == 4 || HIGH(c) != (int)(2 * h)) continue;
+      const float line = (float)(((w < 2 ? c % GRID : c / GRID) + (k_way[w][0] + k_way[w][1] > 0 ? far[c] : 1 - far[c])) * PATCH); // where the road begins
+      const float reach = (float)(wide[c] * PATCH - AT_END), off = fmodf(fabsf((w < 2 ? x : y) - line), 2 * reach); // the last of it has the foot of a wall on it
+      const float in = (off < reach ? off : 2 * reach - off) + 0.25f, to = line + (k_way[w][0] + k_way[w][1] > 0 ? in : -in);
+      if (w < 2) x = to;
+      else y = to;
+      const int tu = (int)(x + y), tv = (int)((y - x) * 0.5f + LEVEL - h);
+      if (tu < 0 || tv < 0 || tu >= PIC_W || tv >= PIC_H || s_seen[tv * PIC_W + tu] != seen) { s_ground[v * PIC_W + u] = s_plain[1]; continue; }
+      s_ground[v * PIC_W + u] = s_ground[tv * PIC_W + tu];
+    }
+#undef HIGH
+}
+
+// The cliffs that the picture shows whole: the longest and highest first. A side of the
+// ground that the picture does not show and that has no other side of its own, the outside
+// of a banked curve, is given the look of the first of them that has the same ground on top.
+// Where its first point is, just inside its crest; which way it runs and how far; how high
+// its crest is and what lies below it; and the colours on top of it.
+typedef struct { float x, y, crest, below; int length, score; bool along_x, top[256]; } Face;
+enum { CLIFF = 20, CLIFF_MOST = 80, FOOT_ROWS = 6, TOP_ROWS = 6, FACES = 24 };
+static Face s_face[FACES];
+static int s_faces;
+static void faces(void) {
+  const u8 *map = g.wram + MAP;
+  s_faces = 0;
+  for (int way = 0; way < 2; way++) // those that look to -x, which run along y; and those that look to +y
+    for (int a = 1; a < GRID - 1; a++) { // each line between two rows of patches
+      float crest = 0, below = 0;
+      for (int b = 1, from = 0; b < GRID; b++) {
+        const int cx = way ? b : a, cy = way ? a - 1 : b;
+        const float x = way ? b * PATCH + PATCH / 2 : a * PATCH + 0.5f, y = way ? a * PATCH - 0.5f : b * PATCH + PATCH / 2;
+        const float in = high(x, y), out = way ? high(x, y + 1) : high(x - 1, y);
+        const int u = (int)(x + y), v = (int)((y - x) * 0.5f + LEVEL - (in + out) * 0.5f);
+        const bool cliff = b < GRID - 1 && (map[cy * GRID + cx] & 15) && in - out >= CLIFF && v >= 0 && v < PIC_H && s_seen[v * PIC_W + u] == 1 + (int)in / 2;
+        if (cliff && from && in == crest && out == below) continue;
+        if (from) {
+          const int deep = (int)(crest - below), score = (b - from) * (deep < CLIFF_MOST ? deep : CLIFF_MOST);
+          int at = s_faces < FACES ? s_faces++ : FACES - 1;
+          if (at == s_faces - 1 || score > s_face[at].score) {
+            for (; at > 0 && s_face[at - 1].score < score; at--) s_face[at] = s_face[at - 1];
+            Face *f = &s_face[at];
+            memset(f, 0, sizeof *f);
+            f->x = way ? from * PATCH : a * PATCH + 0.5f, f->y = way ? a * PATCH - 0.5f : from * PATCH;
+            f->crest = crest, f->below = below, f->length = (b - from) * PATCH, f->along_x = way, f->score = score;
+          }
+        }
+        from = cliff ? b : 0, crest = in, below = out;
+      }
+    }
+  for (int n = 0; n < s_faces; n++) {
+    Face *f = &s_face[n];
+    for (int t = 0; t < f->length; t++)
+      for (int k = 1; k <= TOP_ROWS; k++) { // its top, from the crest inwards
+        const float x = f->along_x ? f->x + t : f->x + k, y = f->along_x ? f->y - k : f->y + t;
+        const int c = ground(x + y, (y - x) * 0.5f + LEVEL - f->crest);
+        if (c > 0) f->top[c] = true;
+      }
+  }
+}
+
 static int by_plot(const void *a, const void *b) {
   const Run *p = a, *q = b;
   return p->plot != q->plot ? p->plot - q->plot : p->column != q->column ? p->column - q->column : q->foot - p->foot;
 }
 
+enum { AT_EDGE = 8 };
 static bool make(void) {
   size_t size = (size_t)PIC_W * PIC_H;
   if (!s_up) s_up = malloc(size), s_ground = malloc(size), s_seen = malloc(size), s_column = malloc(size), s_low = malloc((size_t)WORLD * WORLD * sizeof *s_low);
@@ -1380,6 +1589,12 @@ static bool make(void) {
   free(face);
   first[PIC_W] = s_runs;
   if (!small_things(first)) return false;
+  // In the fortress the near wall is built, and the picture has it cut away: what is left of
+  // the cut, a rim along the near edge of the road, is no thing that stands there.
+  for (int i = 0; s_walled && i < s_runs; i++) {
+    const int x = (int)s_run[i].x, y = (int)s_run[i].y;
+    if (s_run[i].turns && (!is_ground((x - AT_EDGE) / PATCH, y / PATCH) || !is_ground(x / PATCH, (y + AT_EDGE) / PATCH))) s_run[i].rows = 0;
+  }
   if (s_hollow && !straighten(first)) return false;
   // A wall is as wide as its foot is long: from a run to the one beside it whose foot is the
   // next of the same line. One that has none to its right goes on the way it came.
@@ -1407,6 +1622,7 @@ static bool make(void) {
     for (int k = 0; k < r->rows; k++) to[k] = s_column[r->column * PIC_H + r->foot - 1 - k];
   }
   if (style == FACTORY && s_edged && !far_rails(first)) return false;
+  if (s_walled && !mend(first)) return false;
   int left = 0;
   for (int i = 0; i < s_runs; i++) // those that were given up
     if (s_run[i].rows) s_run[left++] = s_run[i];
@@ -1437,6 +1653,8 @@ static bool make(void) {
   s_side = 0;
   for (int c = 1; c < 256; c++)
     if (sides[c] > sides[s_side]) s_side = c;
+  if (s_open) faces();
+  if (s_walled) uncover();
   qsort(s_run, s_runs, sizeof *s_run, by_plot);
   for (int c = 0, i = 0; c <= PLOTS * PLOTS; c++) {
     while (i < s_runs && s_run[i].plot < c) i++;
@@ -1666,7 +1884,7 @@ static const u32 k_sky[STYLES + 1][2] = {{0x34508c, 0xb4b4c4}, {0x2a70c8, 0xb8dc
 enum { SHADOW_ROUND = 9, SHADOW = 96, BEHIND = 36, FLOOR_BACK = 3, UNLIT = 28, SIDE_ROWS = 8, FENCE = 64 }; // of 256: what a shadow takes, and the side of a wall the picture does not show
 // What stands between the camera and its rider is left out, this far to both sides of the
 // line between them and up to this far in front of the rider: a window to see the rider through.
-static const float k_window = 22, k_before = 8, k_below = 12, k_rider = 16, k_taper = 30;
+static const float k_window = 22, k_before = 8, k_below = 12, k_rider = 16, k_taper = 30, k_reach = 10, k_touch = 2;
 enum { IN_FRONT = 6, BESIDE = 6 }; // a house is in the way from this far before the camera, and this near beside the line
 enum { SHADOW_TILE = 266, SHADOW_PALETTE = 6, DRIFTER = 4, DRIFT_A = 0x1ec, DRIFT_B = 0x1ee, PANEL = 3, OWN_TILES = 0xc0 };
 
@@ -1692,7 +1910,9 @@ typedef struct {
 
 // Something flat that stands on the track and faces the camera: a drawing of w by h pixels,
 // each a place in the palette and 0 nothing, whose pixel ax, ay is at a point of the track.
-static void billboard(const View *v, const u8 *pixels, int stride, int w, int h, int ax, int ay, float wx, float wy, float wz) {
+// reach: it is in front of what is no more than so much nearer, a wall that it stands at:
+// the drawing is as wide as the thing is long, and would stand half in the wall.
+static void billboard(const View *v, const u8 *pixels, int stride, int w, int h, int ax, int ay, float wx, float wy, float wz, float reach) {
   float dx = wx - v->x, dy = wy - v->y, z = dx * v->fx + dy * v->fy;
   if (z < k_close || z > k_far) return; // not one right at the lens: it would fill the picture
   float scale = v->focal / z, bx = v->half + (dx * v->rx + dy * v->ry) * scale, by = v->horizon + (v->h - wz) * scale;
@@ -1707,9 +1927,9 @@ static void billboard(const View *v, const u8 *pixels, int stride, int w, int h,
     if (sy < 0 || sy >= h) continue;
     for (int x = x0; x < x1; x++) {
       int sx = (int)floorf((x + 0.5f - bx) / scale) + ax;
-      if (sx < 0 || sx >= w || !pixels[sy * stride + sx] || z >= s_depth[y][x]) continue;
+      if (sx < 0 || sx >= w || !pixels[sy * stride + sx] || z - reach >= s_depth[y][x]) continue;
       s_view[y][x] = mix(s_rgb[pixels[sy * stride + sx]], v->haze, part);
-      s_depth[y][x] = z;
+      if (z < s_depth[y][x]) s_depth[y][x] = z;
     }
   }
 }
@@ -1780,7 +2000,7 @@ static void things(const View *v) {
         int c = (p >> bit & 1) | (p >> (8 + bit) & 1) << 1 | (q >> bit & 1) << 2 | (q >> (8 + bit) & 1) << 3;
         can[y * 64 + x] = c ? (u8)(128 + (t->attr >> 1 & 7) * 16 + c) : 0;
       }
-    billboard(v, can, 64, t->w, t->h, (int)(mid - t->x), bottom - t->y, wx, wy, wh);
+    billboard(v, can, 64, t->w, t->h, (int)(mid - t->x), bottom - t->y, wx, wy, wh, 0);
   }
 }
 
@@ -1788,24 +2008,27 @@ static void things(const View *v) {
 // in a wall or behind one, it goes to the nearest place on the road from where nothing but
 // road lies between it and its rider, and gently, so that it slides along a wall and round
 // a corner. Where there is none near, it comes up closer behind the rider, but not close.
-enum { CLEAR_OF_WALL = 36, CLEAR_AT_LEAST = 18, CAMERA_REACH = 64, CAMERA_STEP = 4, SIGHT_STEP = 8 }; // as clear as that; on a narrow road, as this
+enum { CLEAR_OF_WALL = 36, CLEAR_AT_LEAST = 18, CLEAR_LAST = 6, CAMERA_REACH = 64, CAMERA_STEP = 4, SIGHT_STEP = 8 }; // as clear as that; on a narrow road, as this; and with its rider right at a wall, as the last
 static const float k_closest = 0.55f; // of the way it keeps
-static const float k_slide = 0.2f;
-static float s_aside[2][2];
+static const float k_slide = 0.2f, k_hurry = 0.5f, k_round = TURN / 24;
+enum { ROUND_MOST = 9 };
+static float s_aside[2][2], s_turn[2]; // how far the camera has stepped aside of its place behind the rider, and how far round it has gone
 static u64 s_aside_at[2]; // the frame it was last asked for
+// Where the camera may be: over the ground, but not in the spikes of a fortress wall, which
+// the map has as ground of a kind of its own although they are in the wall.
+static bool room(int px, int py) {
+  if (px < 0 || py < 0 || !is_ground(px / PATCH, py / PATCH)) return false;
+  return !s_walled || (g.wram[MAP + py / PATCH * GRID + px / PATCH] & 15) != SPIKES;
+}
 static bool roomy(float x, float y, int clear) {
-  for (int k = 0; k < 9; k++) {
-    const int px = (int)(x + (k % 3 - 1) * clear), py = (int)(y + (k / 3 - 1) * clear);
-    if (px < 0 || py < 0 || !is_ground(px / PATCH, py / PATCH)) return false;
-  }
+  for (int k = 0; k < 9; k++)
+    if (!room((int)(x + (k % 3 - 1) * clear), (int)(y + (k / 3 - 1) * clear))) return false;
   return true;
 }
 static bool in_sight(float x, float y, float rx, float ry) { // nothing but ground between
   const float far = hypotf(rx - x, ry - y);
-  for (float d = 0; d < far; d += SIGHT_STEP) {
-    const int px = (int)(x + (rx - x) * d / far), py = (int)(y + (ry - y) * d / far);
-    if (px < 0 || py < 0 || !is_ground(px / PATCH, py / PATCH)) return false;
-  }
+  for (float d = 0; d < far; d += SIGHT_STEP)
+    if (!room((int)(x + (rx - x) * d / far), (int)(y + (ry - y) * d / far))) return false;
   return true;
 }
 // The side of a step that the picture does not show is given what its other side shows: the
@@ -1905,7 +2128,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   const Lens *lens = half ? &k_half : &k_whole;
   const Eye *now = &s_eye[p], *was = &s_eye_before[p];
   if (!now->set) return;
-  const float a = now->a - around(now->a - was->a) * s_back;
+  float a = now->a - around(now->a - was->a) * s_back;
   View v = {0};
   v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
   v.x = now->x - (now->x - was->x) * s_back - lens->back * v.fx;
@@ -1915,8 +2138,23 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   v.haze = k_sky[style][1];
   float to_x = 0, to_y = 0;
   const float at_x = v.x + lens->back * v.fx, at_y = v.y + lens->back * v.fy; // its rider
-  for (int clear = CLEAR_OF_WALL, best = -1; s_walled && best < 0 && clear >= CLEAR_AT_LEAST; clear -= CLEAR_OF_WALL - CLEAR_AT_LEAST) {
-    if (roomy(v.x, v.y, clear) && in_sight(v.x, v.y, at_x, at_y)) break;
+  static const int k_clear[] = {CLEAR_OF_WALL, CLEAR_AT_LEAST, CLEAR_LAST};
+  int best = -1;
+  bool clear_behind = !s_walled;
+  float turn = 0;
+  for (int n = 0; !clear_behind && best < 0 && n < 3; n++) {
+    const int clear = k_clear[n];
+    // No place behind its rider but right at a wall: it stands in a corner, or backs into
+    // one. Round the rider first, as little as it takes, and to the side the camera is on
+    // already if that will do: a wall that close fills half the picture.
+    for (int room = 0; n == 2 && room < 2 && turn == 0; room++) // with all the room there is, if that can be had
+      for (int k = 1; k <= ROUND_MOST && turn == 0; k++)
+        for (int m = 0; m < 2 && turn == 0; m++) {
+          const float by = ((s_turn[p] < 0) == (m == 0) ? -k : k) * k_round, x = at_x - lens->back * cosf(a + by), y = at_y - lens->back * sinf(a + by);
+          if (roomy(x, y, k_clear[room]) && in_sight(x, y, at_x, at_y)) turn = by;
+        }
+    if (turn != 0) break;
+    if (roomy(v.x, v.y, clear) && in_sight(v.x, v.y, at_x, at_y)) { clear_behind = true; break; }
     for (int dy = -CAMERA_REACH; dy <= CAMERA_REACH; dy += CAMERA_STEP)
       for (int dx = -CAMERA_REACH; dx <= CAMERA_REACH; dx += CAMERA_STEP) {
         const float x = v.x + dx, y = v.y + dy;
@@ -1926,9 +2164,17 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     for (float nearer = CAMERA_STEP; best < 0 && nearer <= lens->back * (1 - k_closest); nearer += CAMERA_STEP)
       if (roomy(v.x + nearer * v.fx, v.y + nearer * v.fy, clear) && in_sight(v.x + nearer * v.fx, v.y + nearer * v.fy, at_x, at_y)) best = 0, to_x = nearer * v.fx, to_y = nearer * v.fy;
   }
+  if (!s_walled || g.frame - s_aside_at[p] > 1) s_turn[p] = turn;
+  s_turn[p] += (turn - s_turn[p]) * k_slide;
+  if (fabsf(s_turn[p]) > 0.001f) {
+    a += s_turn[p];
+    v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
+    v.x = at_x - lens->back * v.fx, v.y = at_y - lens->back * v.fy;
+  }
   if (fabsf(to_x - s_aside[p][0]) + fabsf(to_y - s_aside[p][1]) > 2 * CAMERA_REACH || !s_walled || g.frame - s_aside_at[p] > 1) s_aside[p][0] = to_x, s_aside[p][1] = to_y; // no sliding from where it was not
   s_aside_at[p] = g.frame;
-  s_aside[p][0] += (to_x - s_aside[p][0]) * k_slide, s_aside[p][1] += (to_y - s_aside[p][1]) * k_slide;
+  const float slide = s_walled && !roomy(v.x + s_aside[p][0], v.y + s_aside[p][1], CLEAR_AT_LEAST) ? k_hurry : k_slide; // out of a wall faster than along the road
+  s_aside[p][0] += (to_x - s_aside[p][0]) * slide, s_aside[p][1] += (to_y - s_aside[p][1]) * slide;
   v.x += s_aside[p][0], v.y += s_aside[p][1];
   v.back -= s_aside[p][0] * v.fx + s_aside[p][1] * v.fy;
   v.lean = -(s_aside[p][0] * v.rx + s_aside[p][1] * v.ry);
@@ -1968,7 +2214,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
         // The side of a step is in the picture if it looks the picture's way: to the left
         // of the track or down it. The line of sight came in through that side.
         const bool hidden = patch_x != last_x && patch_y == last_y ? dx < 0 : patch_y != last_y && patch_x == last_x ? dy > 0 : behind;
-        bool looked = false, other = false;
+        bool looked = false, other = false, tiled = false;
         float ou = 0, ow = 0, crest = 0, below = 0;
         for (int y = row; y < low; y++) {
           const float up = v.h - (y + 0.5f - v.horizon) * z / v.focal; // how high this row looks at what is so far away
@@ -1981,14 +2227,26 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
             if (c <= 0 && !hidden) c = ground(u, w - up), stands = false;
             if (hidden && !s_hollow && !looked) {
               float qx, qy;
+              const bool along_y = patch_y != last_y && (patch_x == last_x || dy > 0);
               looked = true;
-              other = other_side(px, py, patch_y != last_y && (patch_x == last_x || dy > 0), &qx, &qy, &crest, &below);
+              other = other_side(px, py, along_y, &qx, &qy, &crest, &below);
+              if (!other || h - last_h > 2 * (crest - below - 1)) { // none, or one far too low to tell: the cliff of this track
+                const Face *f = NULL;
+                for (int n = 0, fit = 0; n < s_faces && fit < 2 && top_colour > 0; n++) // one that looks the way this side would, if there is one
+                  if (s_face[n].top[top_colour] && 1 + (s_face[n].along_x == along_y) > fit) f = &s_face[n], fit = 1 + (s_face[n].along_x == along_y);
+                other = tiled = f != NULL;
+                if (other) {
+                  const float t = fmodf(along_y ? px : py, (float)f->length);
+                  qx = f->along_x ? f->x + t : f->x, qy = f->along_x ? f->y : f->y + t, crest = f->crest, below = f->below;
+                }
+              }
               ou = qx + qy, ow = (qy - qx) * 0.5f + LEVEL;
             }
             if (c <= 0 && other) { // as far below the crest there as here; further down, its last rows once more
               float down = h - up;
               const float deep = crest - below - 1, all = h - last_h;
-              if (all > deep + 1 && all <= 2 * deep) down *= deep / all; // not as high there: stretched, if that is not far
+              if (tiled && all > deep + 1) down = all - down < FOOT_ROWS ? deep - (all - down) : (deep - FOOT_ROWS) - fabsf(fmodf(down, 2 * (deep - FOOT_ROWS)) - (deep - FOOT_ROWS)); // its foot at the foot; the rest down and up again, so that it has no seams
+              else if (all > deep + 1 && all <= 2 * deep) down *= deep / all; // not as high there: stretched, if that is not far
               else if (down > deep) down = deep > SIDE_ROWS ? deep - fmodf(down - deep, SIDE_ROWS) : deep;
               c = standing(ou, ow - crest + down);
               stands = c > 0;
@@ -2123,11 +2381,14 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
       }
       else xa = v.half + (ax * v.rx + ay * v.ry) * v.focal / za, xb = v.half + (bx * v.rx + by * v.ry) * v.focal / zb;
       const bool behind = !r->turns && ax * r->dy - ay * r->dx < 0, back = behind && !r->built && !r->low && r->rows >= FENCE; // a fence is the same from both sides, as the game draws it
-      // A wall of the fortress, cut: all of it from behind, and less and less beside the line to the rider.
+      // A wall of the fortress, cut: all of it from behind, and less and less beside the line to
+      // the rider if the rider is behind it. Not one the rider is in front of, however near:
+      // which side that is goes by the way the wall runs, not by each column's own, as a rider
+      // at the wall is on both sides of columns that lean a hair one way and the other.
       int rows = r->rows;
       if (r->low && r->low < rows) {
         if (behind) rows = r->low;
-        else if (za < v.back - k_before) { // as wide as its rider looks from the camera, so a wall the bike runs along stays whole
+        else if (za < v.back - k_before && (fabsf(r->dy) > fabsf(r->dx) ? (r->x - rider[p].x) * r->dy : (rider[p].y - r->y) * r->dx) < -k_touch) { // as wide as its rider looks from the camera
           const float off = beside * v.back / za;
           if (off < k_rider + k_taper) rows = off < k_rider ? r->low : r->low + (int)((rows - r->low) * (off - k_rider) / k_taper);
         }
@@ -2181,7 +2442,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     if (!draw(can, pose, mirrored, k)) continue;
     for (int i = 0; i < CAN_H * CAN_W; i++)
       if (can[0][i]) can[0][i] = (u8)(128 + k * 16 + can[0][i]);
-    billboard(&v, can[0], CAN_W, CAN_W, CAN_H, AX, AY, rider[k].x, rider[k].y, rider[k].z);
+    billboard(&v, can[0], CAN_W, CAN_W, CAN_H, AX, AY, rider[k].x, rider[k].y, rider[k].z, k_reach);
   }
   things(&v);
   s_high = s_low;
