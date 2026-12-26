@@ -2427,6 +2427,204 @@ static inline u32 mix(u32 c, u32 to, int part) { // part of 256
   u32 gg = (((c & 0x00ff00) * (u32)(256 - part) + (to & 0x00ff00) * (u32)part) >> 8) & 0x00ff00;
   return rb | gg;
 }
+// The sky. The game has none: its picture is the track seen from above. Here there is a
+// horizon, and above it was one colour running into another. Each kind of track has a sky
+// of its own now, painted once, a ring around the track that turns as the camera turns:
+// what is in it is far away, so it tells which way the road bends and nothing else. It is
+// made of the few colours a sky of this game would have, in flat steps, not of pictures.
+enum { SKY_W = 1280, SKY_H = 96 }; // all the way round, and from the horizon up: one pixel a pixel of the whole view
+static u32 s_sky[SKY_H][SKY_W];
+static int s_sky_of = -1;
+static inline u32 sky_hash(u32 n) {
+  n ^= n >> 16, n *= 0x7feb352du, n ^= n >> 15, n *= 0x846ca68bu, n ^= n >> 16;
+  return n;
+}
+static inline float sky_at(int x, int y, int round, u32 seed) { // one of a grid of chances, the same again after so many
+  x %= round;
+  if (x < 0) x += round;
+  return (float)(sky_hash((u32)x * 0x9e3779b1u ^ (u32)(y + 4096) * 0x85ebca6bu ^ seed) & 0xffff) * (1.0f / 65535);
+}
+static float sky_noise(float x, float y, int round, u32 seed) {
+  const int xi = (int)floorf(x), yi = (int)floorf(y);
+  float fx = x - (float)xi, fy = y - (float)yi;
+  fx = fx * fx * (3 - 2 * fx), fy = fy * fy * (3 - 2 * fy);
+  const float a = sky_at(xi, yi, round, seed), b = sky_at(xi + 1, yi, round, seed), c = sky_at(xi, yi + 1, round, seed), d = sky_at(xi + 1, yi + 1, round, seed);
+  return a + (b - a) * fx + (c - a + (a - b - c + d) * fx) * fy;
+}
+// Clouds: so many of them around the ring, each so many rows thick.
+static float sky_cloud(int col, float row, int round, float thick, u32 seed) {
+  float sum = 0, part = 0.5f;
+  for (int k = 0; k < 4; k++, part *= 0.5f, round *= 2, thick *= 0.5f) sum += part * sky_noise((float)col * (float)round / SKY_W, row / (thick < 3 ? 3 : thick), round, seed + (u32)k * 977);
+  return sum * (1 / 0.9375f);
+}
+static inline u32 sky_colour(u32 c) { return (c & 0xf8f8f8) | (c >> 5 & 0x070707); } // one the game could show
+typedef struct {
+  u32 top, cloud[3]; // the sky overhead; a cloud: lit from above, itself, in its own shade
+  u8 clouds, from, to, thick, round, hazed; // streaks: how much of the sky they take, of 256; between which rows; how thick, how many around; how much the horizon takes of them
+  u8 heaps, heap_at[3], heap_high[3]; // heaped clouds, flat below: how much of the ring, and the rows each row of them floats at, how high it heaps
+  u32 light, far, near; // the sun or the moon, and what stands at the horizon, far and less far
+  s16 light_at; // where around the ring
+  u8 light_up, light_wide, stars;
+} Sky;
+static const Sky k_skies[STYLES + 1] = {
+  {0x34508c, {0xf4f4fc, 0xd4d8ec, 0xa4acd0}, 70, 40, 78, 12, 7, 120, 110, {32, 24, 0}, {16, 9, 0}, 0xfffce8, 0x6c7498, 0x4c5478, 300, 54, 6, 0},   // city: a hazy day over roofs
+  {0x2a70c8, {0xffffff, 0xe4f0fc, 0xa8c8ec}, 0, 0, 0, 1, 1, 110, 124, {32, 20, 11}, {22, 12, 6}, 0xfffad8, 0x6aa8b4, 0x3c8c80, 980, 50, 7, 0},      // beach: sun, heaped clouds, islands
+  {0x08080f, {0x3c3c58, 0x2c2c44, 0x1c1c2c}, 70, 10, 60, 10, 6, 60, 0, {0, 0, 0}, {0, 0, 0}, 0xdcdcc4, 0x14141f, 0x08080e, 760, 40, 8, 255},        // fortress: night, a moon, crags
+  {0x4468b0, {0xfff4dc, 0xf4dcc0, 0xd8b498}, 64, 26, 80, 8, 5, 90, 0, {0, 0, 0}, {0, 0, 0}, 0xfff4c8, 0xb88c70, 0x9c6c50, 200, 13, 10, 0},          // desert: a low sun, table rocks, thin cloud
+  {0x0c0c14, {0x54506c, 0x403c54, 0x2a2838}, 120, 8, 64, 14, 6, 50, 0, {0, 0, 0}, {0, 0, 0}, 0xb05868, 0x22222c, 0x12121a, 520, 2, 40, 90},         // factory: smoke, a glow, chimneys
+  {0x34508c, {0xf4f4fc, 0xd4d8ec, 0xa4acd0}, 70, 40, 78, 12, 7, 120, 110, {32, 24, 0}, {16, 9, 0}, 0xfffce8, 0x6c7498, 0x4c5478, 300, 54, 6, 0},
+};
+static void sky_paint(int style) {
+  static s16 far[SKY_W], near[SKY_W], lamp[SKY_W]; // how high each column of the horizon stands; a light on top of it
+  const Sky *o = &k_skies[style];
+  const u32 haze = k_sky[style][1], seed = 0x5eed + (u32)style * 7919;
+  memset(lamp, 0, sizeof lamp);
+  for (int c = 0; c < SKY_W; c++) far[c] = near[c] = 0;
+  switch (style) {
+  case 1: // islands: low backs, here and there
+    for (int c = 0; c < SKY_W; c++) {
+      const float land = sky_noise((float)c * 7 / SKY_W, 0, 7, seed + 1), back = sky_noise((float)c * 40 / SKY_W, 0, 40, seed + 2);
+      far[c] = land > 0.56f ? (s16)((land - 0.56f) * 60 * (0.6f + 0.4f * back) + 1) : 0;
+      const float isle = sky_noise((float)c * 5 / SKY_W, 3, 5, seed + 3);
+      near[c] = isle > 0.66f ? (s16)((isle - 0.66f) * 44 * (0.5f + 0.5f * sky_noise((float)c * 64 / SKY_W, 0, 64, seed + 4)) + 1) : 0;
+    }
+    break;
+  case 2: // crags, and a wall with its towers before them
+    for (int c = 0; c < SKY_W; c++) {
+      const float ridge = sky_noise((float)c * 9 / SKY_W, 0, 9, seed + 1), teeth = sky_noise((float)c * 48 / SKY_W, 0, 48, seed + 2), fine = sky_noise((float)c * 160 / SKY_W, 0, 160, seed + 3);
+      far[c] = (s16)(7 + ridge * 24 + fabsf(teeth - 0.5f) * 16 + fine * 3);
+      near[c] = (s16)(3 + sky_noise((float)c * 6 / SKY_W, 5, 6, seed + 4) * 7);
+    }
+    for (int c = 0; c < SKY_W;) { // the wall: merlons, and a tower every so often
+      const u32 h = sky_hash(seed + (u32)c);
+      const int tower = h % 5 == 0, wide = tower ? 9 + (int)(h >> 8 & 3) * 2 : 40 + (int)(h >> 8 & 63), up = tower ? 9 + (int)(h >> 12 & 7) : 0;
+      for (int k = 0; k < wide && c < SKY_W; k++, c++) near[c] = (s16)(near[c] + up + ((tower ? k % 4 < 2 : k % 6 < 3) ? 2 : 0));
+    }
+    break;
+  case 3: // table rocks, stepped, and dunes before them
+    for (int c = 0; c < SKY_W; c++) {
+      far[c] = (s16)(1 + sky_noise((float)c * 9 / SKY_W, 0, 9, seed + 1) * 3);
+      near[c] = (s16)(1 + sky_noise((float)c * 8 / SKY_W, 7, 8, seed + 3) * 6 + sky_noise((float)c * 30 / SKY_W, 7, 30, seed + 4) * 2);
+    }
+    for (int n = 0, c = 30; c < SKY_W - 200; n++) { // a table: steep sides, a ledge half way up one of them, a top that is nearly level
+      const u32 h = sky_hash(seed + 5 + (u32)n * 613);
+      const int butte = (h & 3) == 0, wide = butte ? 14 + (int)(h >> 2 & 15) : 70 + (int)(h >> 2 & 127), high = butte ? 12 + (int)(h >> 9 & 7) : 12 + (int)(h >> 9 & 15), ledge = 3 + (int)(h >> 13 & 7), ledge_at = high * (4 + (int)(h >> 16 & 3)) / 10;
+      for (int k = 0; k < wide; k++) {
+        const int in = k < wide - 1 - k ? k : wide - 1 - k, left = k < wide / 2;
+        int up = in * 2 + 2; // two rows up with every column
+        if (up > ledge_at && left == ((h >> 18 & 1) != 0)) up = in < ledge_at / 2 + ledge ? ledge_at : ledge_at + (in - ledge_at / 2 - ledge) * 3;
+        if (up > high) up = high - (int)(sky_noise((float)(c + k) * 0.11f, 0, 4096, seed + 6) * 2.4f);
+        if (far[(c + k) % SKY_W] < up) far[(c + k) % SKY_W] = (s16)up;
+      }
+      c += wide + 20 + (int)(h >> 19 & 255);
+    }
+    break;
+  case 4: // sheds and tanks, and chimneys with a light on top
+    for (int c = 0; c < SKY_W;) {
+      const u32 h = sky_hash(seed + (u32)c * 31);
+      const int wide = 14 + (int)(h & 31), up = 3 + (int)(h >> 5 & 7), round_top = (h >> 9 & 3) == 0;
+      for (int k = 0; k < wide && c < SKY_W; k++, c++) {
+        const int in = k < wide - 1 - k ? k : wide - 1 - k; // a tank has a round top
+        far[c] = (s16)(up + (round_top ? (in < 4 ? in : 4) : (h >> 11 & 1) && k * 3 < wide ? 3 : 0));
+      }
+      c += (int)(h >> 14 & 15);
+    }
+    for (int c = 20; c < SKY_W - 8;) {
+      const u32 h = sky_hash(seed + 99 + (u32)c * 17);
+      const int wide = 3 + (int)(h & 1) * 2, up = 16 + (int)(h >> 2 & 15);
+      for (int k = 0; k < wide; k++) near[c + k] = (s16)up;
+      for (int k = -2; k < wide + 2; k++) // its foot
+        if (near[c + k] < 5) near[c + k] = 5;
+      lamp[c + wide / 2] = (s16)up;
+      c += 30 + (int)(h >> 8 & 127);
+    }
+    break;
+  default: // roofs: the town far off, and blocks before it
+    for (int layer = 0; layer < 2; layer++)
+      for (int c = 0; c < SKY_W;) {
+        const u32 h = sky_hash(seed + (u32)layer * 4099 + (u32)c * 13);
+        const float town = sky_noise((float)c * 6 / SKY_W, (float)layer * 9, 6, seed + 5); // where it is high, where low
+        const int wide = (layer ? 12 : 7) + (int)(h & (layer ? 15 : 7)), up = (int)((layer ? 3 : 7) + town * town * (layer ? 13 : 30) * (0.35f + 0.65f * (float)(h >> 8 & 255) / 255));
+        const int step = (h >> 16 & 3) == 0 ? 2 + (int)(h >> 18 & 3) : 0, mast = (h >> 20 & 7) == 0 && !layer;
+        for (int k = 0; k < wide && c < SKY_W; k++, c++) {
+          s16 *to = layer ? near : far;
+          to[c] = (s16)(up + (step && k >= wide / 4 && k < wide - wide / 4 ? step : 0) + (mast && k == wide / 2 ? 5 : 0));
+        }
+        if (layer) c += (int)(h >> 24 & 7); // a street between two blocks
+      }
+    break;
+  }
+  for (int row = 0; row < SKY_H; row++) {
+    const u32 air = mix(haze, o->top, row >= 70 ? 256 : row * 256 / 70);
+    for (int c = 0; c < SKY_W; c++) {
+      u32 colour = air;
+      if (o->stars && row > 3) { // fewer, and fainter, towards the horizon
+        const u32 h = sky_hash(seed + (u32)c * 7919 + (u32)row * 104729);
+        if (h % 1000 < (u32)(o->stars * (row < 40 ? row : 40) / 2400 + (o->stars > 200)) ) colour = mix(air, 0xe8e8ff, 96 + (int)(h >> 12 & 127));
+      }
+      if (o->light_wide) {
+        int dx = c - o->light_at;
+        if (dx > SKY_W / 2) dx -= SKY_W;
+        if (dx < -SKY_W / 2) dx += SKY_W;
+        const int dy = row - o->light_up, far2 = dx * dx + dy * dy, wide = o->light_wide;
+        if (style == 4) { // no sun: the glow of the works, low and wide
+          const int f = dx * dx / 16 + dy * dy;
+          if (f < wide * wide) colour = mix(colour, o->light, (wide * wide - f) * 150 / (wide * wide));
+        } else if (far2 <= wide * wide) {
+          const int bx = dx - wide / 2, by = dy - wide / 3; // the moon: less a disc beside it
+          colour = style == 2 && bx * bx + by * by < wide * wide ? mix(colour, o->light, 22) : o->light;
+        } else if (far2 <= (wide + 2) * (wide + 2)) colour = mix(colour, o->light, style == 2 ? 36 : 120);
+        else if (far2 <= (wide + 7) * (wide + 7)) colour = mix(colour, o->light, style == 2 ? 14 : 52);
+        else if (far2 <= (wide + 18) * (wide + 18)) colour = mix(colour, o->light, style == 2 ? 6 : 22);
+      }
+      if (o->clouds && row >= o->from && row < o->to) {
+        const float edge = (float)(row - o->from < o->to - 1 - row ? row - o->from : o->to - 1 - row) / 8, in = edge > 1 ? 1 : edge;
+        const float need = 1 - (float)o->clouds / 256 * (0.45f + 0.55f * in) * 0.9f;
+#define CLOUD(r) (sky_cloud(c, (float)(r), o->round, (float)o->thick, seed + 11) > need)
+        if (CLOUD(row)) {
+          const u32 tone = o->cloud[!CLOUD(row + 2) ? 0 : !CLOUD(row - 2) || !CLOUD(row - 4) ? 2 : 1];
+          colour = mix(tone, air, row * 3 < 70 ? o->hazed - o->hazed * row * 3 / 70 : 0);
+        }
+#undef CLOUD
+      }
+      for (int k = 0; k < 3 && o->heaps; k++) { // the lowest row of them last: it is the nearest
+        if (!o->heap_high[k]) continue;
+        const int round = 11 + k * 6, up = row - o->heap_at[k];
+        const float there = sky_noise((float)c * (float)round / SKY_W, (float)k * 3, round, seed + 21), need = 1 - (float)o->heaps / 256;
+        if (there <= need || up < 0) continue;
+        const float much = (there - need) / (1 - need), body = much > 0.35f ? 1 : sqrtf(much / 0.35f); // it ends round
+        const float puff = sky_noise((float)c * (float)(round * 4) / SKY_W, (float)k, round * 4, seed + 22), fine = sky_noise((float)c * (float)(round * 13) / SKY_W, (float)k, round * 13, seed + 23);
+        const float high = (float)o->heap_high[k] * body * (0.2f + 0.6f * puff + 0.2f * fine), dark = high * (0.2f + 0.35f * sky_noise((float)c * (float)(round * 6) / SKY_W, (float)k + 7, round * 6, seed + 24));
+        if ((float)up > high || high < 1.5f) continue;
+        const u32 tone = o->cloud[(float)up > high - 2 && high > 4 ? 0 : (float)up < dark ? 2 : 1];
+        colour = mix(tone, air, row < 40 ? o->hazed - o->hazed * row / 40 : 0);
+      }
+      const int mist = row < 4 ? (4 - row) * 44 : 0; // what stands at the horizon has its foot in the haze
+      if (row < far[c]) colour = mix(mix(haze, o->far, style == 1 ? 110 : 130), haze, mist);
+      if (row < near[c]) colour = mix(mix(haze, o->near, 180), haze, mist);
+      if (lamp[c] && (row == lamp[c] || row == lamp[c] + 1)) colour = 0xf84848;
+      if (style != 0 && style != 5) { s_sky[row][c] = sky_colour(colour); continue; }
+      if (row < near[c] && row > 0 && row < near[c] - 1) { // windows, a few of them
+        const u32 h = sky_hash(seed + 71 + (u32)(c / 2) * 131 + (u32)(row / 2) * 733);
+        if (h % 23 == 0 && (c & 1) && (row & 1)) colour = mix(colour, 0x2c3458, 120);
+      }
+      s_sky[row][c] = sky_colour(colour);
+    }
+  }
+  for (int c = 0; c < SKY_W && style == 4; c++) { // what a chimney sends up, leaning one way in the wind
+    if (!lamp[c] || sky_hash(seed + 301 + (u32)c) % 3 == 0) continue;
+    for (int up = 0; up < 30; up++) {
+      const int row = lamp[c] + 3 + up, at = c + up * up / 14, wide = 1 + up / 4;
+      for (int k = -wide; k <= wide && row < SKY_H; k++) {
+        const int x = (at + k + SKY_W) % SKY_W;
+        if (row < far[x] || row < near[x] || sky_noise((float)x * 0.21f, (float)row * 0.3f, 4096, seed + 302) * 30 < (float)up) continue;
+        s_sky[row][x] = sky_colour(mix(s_sky[row][x], k_skies[4].cloud[abs(k) * 2 > wide ? 2 : 1], 200 - up * 5));
+      }
+    }
+  }
+  s_sky_of = style;
+}
+
 static inline int hazy(float z) { // how much of something so far away is haze, of 256
   float f = (z - k_far * 0.35f) / (k_far * 0.65f);
   return f <= 0 ? 0 : f >= 1 ? 256 : (int)(f * f * 256);
@@ -2717,9 +2915,18 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   if (rider[p].z < s_between - CLEAR) s_above[p] = false;
   s_high = s_two && s_above[p] ? s_upper : s_low;
 
+  // The sky is as far as can be: each column of the view has the column of the ring it
+  // looks at, each row the row as high over the horizon as it is in a whole view.
+  static u16 round[MAX_W];
+  if (s_sky_of != style) sky_paint(style);
+  for (int x = 0; x < width; x++) {
+    const float at = (a + atanf((x + 0.5f - v.half) / v.focal)) * (SKY_W / TURN);
+    round[x] = (u16)(((int)floorf(at) % SKY_W + SKY_W) % SKY_W);
+  }
   for (int y = top; y < bottom; y++) {
-    u32 c = y >= v.horizon ? v.haze : mix(k_sky[style][0], v.haze, (y - top) * 256 / (v.horizon - top));
-    for (int x = 0; x < width; x++) s_view[y][x] = c, s_depth[y][x] = 1e9f;
+    const int up = y >= v.horizon ? -1 : (int)((float)(v.horizon - 1 - y) * k_whole.focal / v.focal);
+    const u32 *sky = up < 0 ? NULL : s_sky[up < SKY_H ? up : SKY_H - 1];
+    for (int x = 0; x < width; x++) s_view[y][x] = sky ? sky[round[x]] : v.haze, s_depth[y][x] = 1e9f;
   }
   // The ground: every column of the picture looks along one line over the track. Followed
   // away from the camera, the ground under it fills the column from the bottom up, each

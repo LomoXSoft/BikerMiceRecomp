@@ -72,6 +72,12 @@ Newest first. The version is in `VERSION`.
 - Factory, the far rail: where the picture has a few columns of it apart from the rest, they stood as a
   thing of their own that turned to the camera, a piece of rail drawn the game's way in the middle of a
   rail that is built: posts facing the wrong way, and no straight pipe. They are rail like the rest.
+- A sky for each kind of track, where the view had one colour running into another above the horizon. City: a
+  hazy day, the sun behind thin cloud, the roofs of the town far off. Beach: heaped clouds, the sun, islands.
+  Fortress: night, stars and a moon, crags and a wall with its towers. Desert: a low sun between table rocks.
+  Factory: smoke, a glow low down, chimneys with their lights. It is a ring around the track that turns as the
+  camera turns, so it shows which way the road bends. No picture is added for it: it is worked out when a
+  track starts, in flat steps of the few colours a sky of this game would have.
 - Known limits of this view: no lights and no night; things that are sprites in the game, items and dust, only
   appear when the game's own picture has them; a raised road has pillars but no underside; a rider right at the
   camera is left out; an arch over a fortress road is left out; a wall beside the road shows large pixels
