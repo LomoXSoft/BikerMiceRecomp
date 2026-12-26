@@ -2,7 +2,7 @@
 
 Newest first. The version is in `VERSION`.
 
-## Not released yet
+## 0.1.1 - the races from behind, experimental
 - Race view, experimental: *From behind* in the settings, page Picture, or F9 in a race. The races are seen from
   behind your bike, with the track in 3D. Nothing is added to the game for it: the ground is the track's own
   picture laid over the height map the game drives on, and what the picture has standing on it, houses, fences,

@@ -18,7 +18,7 @@ code derived from the ROM.
 
 Windows 10 or 11 (64-bit), about 2 GB of free space and your own dump (`.sfc`, `.smc`, or a `.zip` with one inside).
 
-- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.1.0-Windows-x64.zip` from the
+- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.1.1-Windows-x64.zip` from the
   [releases](https://github.com/LomoXSoft/BikerMiceRecomp/releases), asks for your dump and builds the game. Picture and
   sound settings are on the game's page. Saves and settings stay in the launcher's data folder for the game.
 - **Without it:** unpack the same ZIP into a folder of your own and double-click `install.bat`. Then play
@@ -78,8 +78,8 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 - *Time of day* in the settings, with Visual overhaul on: *Night* dims the tracks, lights the city's street lamps
   and windows, and leaves the headlights to see by. The game has no night of its own; it is off unless you choose it.
 - *Race view* in the settings, experimental: *From behind* shows the races from behind your bike, the track in 3D,
-  built from the picture and the height map the game already has. The race itself is the same; the lights and
-  the night are not in this view. Off unless you choose it
+  built from the picture and the height map the game already has, under a sky for each kind of track. The race
+  itself is the same; the lights and the night are not in this view, and it has rough spots. Off unless you choose it
 - Picture styles: sharp pixels, smooth, rounded edges, or the glow and lines of a 90s television, flat or curved
 - Motion interpolation for displays of 75 Hz and more
 - Replacement music from your own files
@@ -190,7 +190,9 @@ script has also raced the championship on Hard, all 30 tracks in the game's orde
 Normal to their ending. It got extra points and prize money where it was too slow to qualify. It also raced in battle
 mode and bought parts in the shop. The interpreter came to the same result in every one of these races. Vibration
 was felt on a real controller, and two players were tried with a keyboard and a controller. The lighting and the
-sea of 0.1.0 were checked in pictures taken from played races, and played by hand only in part. Not tested so far:
+sea of 0.1.0 were checked in pictures taken from played races, and played by hand only in part. The view from
+behind of 0.1.1 is experimental: it was checked in pictures of all 27 tracks of the European game, with two
+players on one track only, and hardly played by hand. Not tested so far:
 online play over the internet, and macOS.
 
 ## Roadmap
