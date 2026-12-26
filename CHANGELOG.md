@@ -37,6 +37,14 @@ Newest first. The version is in `VERSION`.
   elsewhere. Factory: a machine that stands under a raised road is no longer lifted onto it, and tall thin
   leftovers along the edges are gone. City: fences and ruined walls stand on one straight line, so from the side
   their boards and bricks are even.
+- City, the ruins: a broken house front is one wall again. What the picture has above a window opening, its
+  arch and the boards nailed across it, used to stand somewhere behind the wall, each piece on its own, so
+  that the wall fell apart into stripes up close. And the wall is as thick as its end shows: it has a back
+  and a far end, and through the windows the back of it is seen.
+- Factory: a machine out beyond the far rail that the rail hides in part no longer leaves a slice of itself
+  standing on that rail, a tall slab against the sky; the slice goes where the rest of the machine is, and
+  a machine the rail hides all along is one thing out there that faces the camera. Columns one or two
+  pixels wide that stood far above what is beside them, hairs against the sky, are cut down.
 - Known limits of this view: no lights and no night; things that are sprites in the game, items and dust, only
   appear when the game's own picture has them; a raised road has pillars but no underside; a rider right at the
   camera is left out; an arch over a fortress road is left out; what passes close by the camera, a pillar, a

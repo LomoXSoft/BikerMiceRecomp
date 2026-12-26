@@ -80,7 +80,10 @@ enum { OPEN_SEA = 128, DECK = 6, SHADE = 80 }; // a colour is the sea's if one p
 // of a house, comes with its place and its step, and with how much darker its side is; a
 // piece of the rail, with the way the rail runs, as above. low:
 // a wall of the fortress, which from behind is cut down to so many rows, its coping.
-typedef struct { float x, y, h, dx, dy; u32 at; u16 column, plot, of; s16 foot, rows, base; u8 shade, low, way, stem; bool turns, built, deck; } Run; // deck: drawn on the side of the upper road, which has that side when the camera is up there
+// stands: in the factory, what it was put by: its own foot, ground the picture shows at it,
+// or the far rail that it is seen over, at the edge of the deck.
+typedef struct { float x, y, h, dx, dy; u32 at; u16 column, plot, of; s16 foot, rows, base; u8 shade, low, way, stem; bool turns, built, deck; u8 stands; } Run; // deck: drawn on the side of the upper road, which has that side when the camera is up there
+enum { OWN_FOOT, ON_GROUND, OVER_THE_RAIL };
 static Run *s_run;
 static int s_runs, s_room;
 static u8 *s_pixels_up; // the pixels of all runs
@@ -299,7 +302,8 @@ static u8 *survey(void) {
 // ground behind it ends, or goes on at another height. STUMP: it is what the picture has
 // left of the near wall of the fortress, which is built whole instead.
 enum { STUMP = -2, LIFTED = 3, LOOSE = 4, OVER_RAIL = 48, BEYOND = 40 };
-static int meets(int column, int bottom, int rows) {
+static int meets(int column, int bottom, int rows, bool *loose) {
+  *loose = false;
   const u8 *seen = s_seen + column;
   const int top = bottom - rows + 1;
 #define SEEN(v) ((v) >= 0 && (v) < PIC_H ? seen[(v) * PIC_W] : 0)
@@ -327,7 +331,7 @@ static int meets(int column, int bottom, int rows) {
     int v = bottom + 1, gap = 0, rail = 0;
     while (gap <= LOOSE && v < PIC_H && !s_up[v * PIC_W + column] && !SEEN(v)) v++, gap++;
     while (rail <= OVER_RAIL && v < PIC_H && s_up[v * PIC_W + column]) v++, rail++;
-    if (gap <= LOOSE && rail && rail <= OVER_RAIL && SEEN(v)) return v;
+    if (gap <= LOOSE && rail && rail <= OVER_RAIL && SEEN(v)) return *loose = true, v;
   }
   for (int v = bottom + 1; v <= bottom + REACH; v++)
     if (SEEN(v)) return v;
@@ -344,9 +348,10 @@ static bool add_run(int column, int bottom, int rows) {
   }
   Run *r = &s_run[s_runs++];
   r->column = (u16)column, r->foot = r->base = (s16)(bottom + 1), r->rows = (s16)rows;
-  r->shade = 0, r->low = 0, r->way = r->stem = 0, r->built = r->deck = false, r->at = 0, r->of = 0;
+  r->shade = 0, r->low = 0, r->way = r->stem = 0, r->built = r->deck = false, r->at = 0, r->of = 0, r->stands = OWN_FOOT;
   if (s_hollow) {
-    const int at = meets(column, bottom, rows);
+    bool loose;
+    const int at = meets(column, bottom, rows, &loose);
     if (at == STUMP) {
       s_runs--;
       return true;
@@ -356,6 +361,7 @@ static bool add_run(int column, int bottom, int rows) {
       r->base = (s16)at;
       r->dx = r->dy = 0;
       r->turns = false;
+      r->stands = loose ? OVER_THE_RAIL : ON_GROUND;
       return true;
     }
   }
@@ -370,6 +376,22 @@ static bool add_run(int column, int bottom, int rows) {
 // behind them. It is kept as a flat drawing on its lowest foot, which turns to the camera.
 enum { SMALL = 80, HUT = 176, OVER = 12, ARM = 6 };
 static bool s_open; // a track in the open: beach, desert. A hut there is one thing too, as wide as it is high
+// A run once more, at another place: from there the other way, and no higher than a limit.
+static bool again(int i, float x, float y, float dx, float dy, int limit) {
+  if (s_runs == s_room) {
+    int room = s_room ? s_room * 2 : 1 << 16;
+    Run *more = realloc(s_run, room * sizeof *more);
+    if (!more) return false;
+    s_run = more, s_room = room;
+  }
+  Run *r = &s_run[s_runs];
+  *r = s_run[i];
+  if ((int)r->h + r->rows > limit) r->rows = (s16)(limit - (int)r->h);
+  if (r->rows <= 0) return true;
+  r->x = x, r->y = y, r->dx = dx, r->dy = dy;
+  s_runs++;
+  return true;
+}
 static int root(int *of, int i) {
   while (of[i] != i) i = of[i] = of[of[i]];
   return i;
@@ -379,14 +401,21 @@ static int root(int *of, int i) {
 // runs one of the two ways the track does, half a row up or down for each column. Where most
 // columns around agree on such a line, all of them stand on it. Where they do not, the thing
 // runs away from the picture's side, one board behind the other, and each stands on its own foot.
-enum { AROUND_HERE = 12, AGREE = 6, NEAR_LINE = 3, RAIL = 28, SLIVER = 6, MAST = 28, THIN = 8, FURTHER = 24, APART = 6, POSTS = 4 };
+//
+// A wall that the picture shows with its end, the ruin of a house in the city, is as thick
+// as that end is wide: a block, of which the picture has two sides. The other two are those
+// again, each across from its own, the short one no higher than the wall is where it ends.
+enum { AROUND_HERE = 12, AGREE = 6, NEAR_LINE = 3, RAIL = 28, SLIVER = 6, MAST = 28, THIN = 8, FURTHER = 24, APART = 6, POSTS = 4, OPENING = 40 };
+enum { STRETCHES = 64, JOINT = 4, THICK_LEAST = 6, THICK_MOST = 32, WALL_HIGH = 36, ITS_END = 3, SPIKE = 4 };
 static bool small_things(const int *first) {
   typedef struct { int left, right, foot, from, to, runs, top, arm; } Thing;
+  typedef struct { int from, to, way, top; } Stretch; // columns that stand on one line, the way it runs, and how high they go
+  const int all = s_runs;
   int *of = malloc((s_runs + 1) * sizeof *of), *next = malloc((s_runs + 1) * sizeof *next);
   Thing *th = malloc((s_runs + 1) * sizeof *th);
-  static int low[PIC_W], fit[PIC_W], twice[PIC_W]; // twice: the row of the line at a column, by halves
+  static int low[PIC_W], fit[PIC_W], twice[PIC_W], went[PIC_W]; // twice: the row of the line at a column, by halves; went: the way of that line
   if (!of || !th || !next) { free(of); free(th); free(next); return false; }
-  for (int i = 0; i < s_runs; i++) of[i] = i;
+  for (int i = 0; i < all; i++) of[i] = i;
   for (int u = 0; u + 1 < PIC_W; u++)
     for (int i = first[u]; i < first[u + 1]; i++)
       for (int j = first[u + 1]; j < first[u + 2]; j++) {
@@ -394,8 +423,8 @@ static bool small_things(const int *first) {
         if (a->foot - a->rows <= b->foot && b->foot - b->rows <= a->foot) of[root(of, i)] = root(of, j);
       }
 #define ONE(t) ((t)->right - (t)->left < SMALL || (s_open && (t)->right - (t)->left < HUT && ((t)->foot - (t)->top) * 4 >= ((t)->right - (t)->left) * 3))
-  for (int i = 0; i < s_runs; i++) th[i] = (Thing){PIC_W, -1, -1, 0, 0, -1, PIC_H, 0};
-  for (int i = 0; i < s_runs; i++) {
+  for (int i = 0; i < all; i++) th[i] = (Thing){PIC_W, -1, -1, 0, 0, -1, PIC_H, 0};
+  for (int i = 0; i < all; i++) {
     Thing *t = &th[root(of, i)];
     const Run *r = &s_run[i];
     next[i] = t->runs, t->runs = i; // the runs of a thing, one after the other
@@ -405,10 +434,36 @@ static bool small_things(const int *first) {
     if (r->base > t->foot) t->foot = r->base, t->from = t->to = r->column;
     else if (r->base >= t->foot - 1) t->to = r->column; // the columns come in order
   }
+  // In the factory the tidying of its edges leaves a column or two standing far above those
+  // beside it, a hair against the sky: cut down to what stands on both sides of it.
+  for (int n = 0; n < all && s_hangs; n++) {
+    const Thing *t = &th[n];
+    if (t->runs < 0) continue;
+    for (int u = t->left; u <= t->right; u++) low[u] = PIC_H; // here: the top of each column
+    for (int i = t->runs; i >= 0; i = next[i])
+      if (s_run[i].foot - s_run[i].rows < low[s_run[i].column]) low[s_run[i].column] = s_run[i].foot - s_run[i].rows;
+    for (int u = t->left; u <= t->right; u++) {
+      int level = PIC_H; // the highest that SPIKE columns in a row reach, this one among them
+      for (int a = u - SPIKE + 1; a <= u; a++) {
+        int lowest = 0;
+        for (int k = a; k < a + SPIKE; k++) {
+          const int top = k < t->left || k > t->right ? t->foot : low[k];
+          if (top > lowest) lowest = top;
+        }
+        if (lowest < level) level = lowest;
+      }
+      fit[u] = level - low[u] >= MAST ? level : -1;
+    }
+    for (int i = t->runs; i >= 0; i = next[i]) {
+      Run *r = &s_run[i];
+      const int cut = fit[r->column];
+      if (cut >= 0 && r->foot - r->rows < cut) r->rows = (s16)(r->foot > cut ? r->foot - cut : 0);
+    }
+  }
   // An arm: columns to one side of the foot only that end high above the ground, and whose
   // tops go up or down by a row every two columns, as all that runs along the track does
   // in the picture. Up to the right, it runs along x; down to the right, along y.
-  for (int n = 0; n < s_runs; n++) {
+  for (int n = 0; n < all; n++) {
     Thing *t = &th[n];
     if (t->runs < 0 || !ONE(t)) continue;
     const int middle = (t->from + t->to + 1) / 2;
@@ -429,7 +484,7 @@ static bool small_things(const int *first) {
     if ((side[0] > side[1] ? side[1] * 4 > side[0] : side[0] * 4 > side[1]) || side[0] + side[1] < ARM) continue;
     t->arm = up >= ARM && up >= 2 * down ? 1 : down >= ARM && down >= 2 * up ? 2 : 0;
   }
-  for (int i = 0; i < s_runs; i++) {
+  for (int i = 0; i < all; i++) {
     const Thing *t = &th[root(of, i)];
     Run *r = &s_run[i];
     if (!ONE(t)) continue;
@@ -445,7 +500,7 @@ static bool small_things(const int *first) {
     r->turns = true;
     r->way = (u8)t->arm, r->stem = (u8)((t->to - t->from) / 2 + 2);
   }
-  for (int n = 0; n < s_runs && !s_hollow; n++) {
+  for (int n = 0; n < all && !s_hollow; n++) {
     const Thing *t = &th[n];
     if (t->runs < 0 || ONE(t)) continue;
     for (int u = t->left; u <= t->right; u++) low[u] = fit[u] = -1;
@@ -467,7 +522,7 @@ static bool small_things(const int *first) {
         const int line = top[2] > -(1 << 30) ? top[2] : top[0];
         for (int k = u - AROUND_HERE; k <= u + AROUND_HERE; k++)
           if (k >= t->left && k <= t->right && low[k] >= 0 && abs(2 * low[k] - way * k - line) <= NEAR_LINE) agree++;
-        if (agree > best) best = agree, fit[u] = (line + way * u + 1) >> 1, twice[u] = line + way * u;
+        if (agree > best) best = agree, fit[u] = (line + way * u + 1) >> 1, twice[u] = line + way * u, went[u] = way;
       }
       if (best >= AGREE && 2 * best >= columns) continue;
       // A fence of posts with a band between them: only the posts reach the ground, a few
@@ -491,17 +546,70 @@ static bool small_things(const int *first) {
           if (abs(off) <= NEAR_LINE) agree++, posts += k - last > APART, last = k;
           hang += off >= -NEAR_LINE && off <= 2 * RAIL;
         }
-        if (posts >= 2 && agree >= POSTS && hang >= columns - 2 && agree > best) best = agree, fit[u] = (line + way * u + 1) >> 1, twice[u] = line + way * u;
+        if (posts >= 2 && agree >= POSTS && hang >= columns - 2 && agree > best) best = agree, fit[u] = (line + way * u + 1) >> 1, twice[u] = line + way * u, went[u] = way;
       }
     }
-    for (int i = t->runs; i >= 0; i = next[i]) {
-      Run *r = &s_run[i];
-      const int to = fit[r->column];
-      if (to < r->base || r->base < to - RAIL) continue;
-      float h;
-      stand((float)r->column, twice[r->column] * 0.5f, &r->x, &r->y, &h); // on the line itself, not on its rows: those are a stair
-      r->h = h + (float)(to - r->foot);
-      r->base = (s16)to;
+    // And what a column has above an opening in a wall that stands on the line, the arch of
+    // a window in a ruin and the boards nailed across it, is that wall still: it does not
+    // stand on the ground it is seen against, in the city. In the open a stack of bales behind a
+    // fence is seen like that, and stands where it stands.
+    for (int u = t->left; u <= t->right; u++) {
+      const int to = fit[u];
+      for (int i = first[u], reach = -1; i < first[u + 1]; i++) { // reach: the top row of what the line has in this column so far
+        Run *r = &s_run[i];
+        if (root(of, i) != n || to < r->base || (r->base < to - RAIL && (s_open || reach < 0 || r->foot < reach - OPENING))) continue;
+        float h;
+        stand((float)u, twice[u] * 0.5f, &r->x, &r->y, &h); // on the line itself, not on its rows: those are a stair
+        r->h = h + (float)(to - r->foot);
+        r->base = (s16)to;
+        reach = r->foot - r->rows;
+      }
+    }
+    if (s_open) continue;
+    Stretch st[STRETCHES];
+    int stretches = 0;
+    for (int a = t->left; a <= t->right && stretches < STRETCHES; a++) {
+      if (fit[a] < 0) continue;
+      Stretch *s = &st[stretches++];
+      *s = (Stretch){a, a, went[a], 0};
+      while (s->to < t->right && fit[s->to + 1] >= 0 && went[s->to + 1] == s->way && abs(twice[s->to + 1] - twice[s->to] - s->way) <= 2) s->to++;
+      for (int u = a; u <= s->to; u++)
+        for (int i = first[u]; i < first[u + 1]; i++)
+          if (root(of, i) == n && s_run[i].base == fit[u] && (int)s_run[i].h + s_run[i].rows > s->top) s->top = (int)s_run[i].h + s_run[i].rows;
+      a = s->to;
+    }
+    // Two sides at a corner: the one that runs down to it in the picture, along y, and the
+    // one that goes up from it, along x.
+    for (int k = 0; k + 1 < stretches; k++) {
+      const Stretch *p = &st[k], *q = &st[k + 1];
+      const int deep = p->to - p->from + 1, wide = q->to - q->from + 1, thick = deep < wide ? deep : wide;
+      if (p->way != 1 || q->way != -1 || q->from - p->to > JOINT || thick < THICK_LEAST || thick > THICK_MOST || deep + wide < 3 * thick) continue;
+      if ((p->top > q->top ? p->top : q->top) < WALL_HIGH || (p->top < q->top ? p->top : q->top) < WALL_HIGH / 2) continue;
+      float far_x = 0, far_y = 0; // where the side along x ends, and where the one along y begins
+      int limit[2] = {1 << 20, 1 << 20}; // how high the long side is there, for the short one that closes it
+      for (int end = 0; end < 2; end++) {
+        const Stretch *s = end ? q : p;
+        int top = 0;
+        for (int d = 0; d < ITS_END && d <= s->to - s->from; d++) {
+          const int u = end ? s->to - d : s->from + d;
+          for (int i = first[u]; i < first[u + 1]; i++) {
+            const Run *r = &s_run[i];
+            if (root(of, i) != n || r->base != fit[u]) continue;
+            if ((int)r->h + r->rows > top) top = (int)r->h + r->rows;
+            if (!d && end) far_x = r->x + 1;
+            if (!d && !end) far_y = r->y;
+          }
+        }
+        if ((end ? wide : deep) > thick) limit[end] = top;
+      }
+      for (int u = p->from; u <= q->to; u++) {
+        const bool along_y = u <= p->to;
+        if (u > p->to && u < q->from) continue;
+        for (int i = first[u]; i < first[u + 1]; i++) {
+          if (root(of, i) != n || s_run[i].base != fit[u]) continue;
+          if (along_y ? !again(i, far_x, s_run[i].y + 1, 0, -1, limit[1]) : !again(i, s_run[i].x + 1, far_y, -1, 0, limit[0])) { free(of); free(th); free(next); return false; }
+        }
+      }
     }
   }
   free(of);
@@ -827,7 +935,7 @@ static bool built(float x, float y, float ground, float dx, float dy, const u8 *
     if (!more) return false;
     s_run = more, s_room = room;
   }
-  s_run[s_runs++] = (Run){x, y, ground, dx, dy, (u32)(pixels - s_pixels_up), 0, 0, (u16)of, 0, (s16)h, 0, (u8)shade, (u8)low, 0, 0, false, true, false};
+  s_run[s_runs++] = (Run){x, y, ground, dx, dy, (u32)(pixels - s_pixels_up), 0, 0, (u16)of, 0, (s16)h, 0, (u8)shade, (u8)low, 0, 0, false, true, false, OWN_FOOT};
   return true;
 }
 
@@ -1172,14 +1280,15 @@ static bool far_rails(const int *first) {
           for (int j = first[U(a)]; j < first[U(a) + 1]; j++) {
             Run *r = &s_run[j];
             u8 *pixels = s_pixels_up + r->at;
-            int left = 0;
+            int left = 0, above = 0;
             const int foot = r->foot - 1 - from[a]; // where the rail begins in the run
             if (r->turns || foot < 0 || foot >= r->rows) continue;
             if (foot <= FLOOR) memset(pixels, 0, (size_t)foot);
             for (int k = 0; k < s_wall.h && foot + k < r->rows; k++)
               if (is[k] || blank(pixels[foot + k])) pixels[foot + k] = 0;
-            for (int k = 0; k < r->rows; k++) left += pixels[k] != 0;
+            for (int k = 0; k < r->rows; k++) left += pixels[k] != 0, above += k >= foot + s_wall.h && pixels[k] != 0;
             if (left <= LEFT_OVER) r->rows = 0;
+            else if (above > LEFT_OVER && r->stands == ON_GROUND) r->stands = OVER_THE_RAIL; // something behind the rail, drawn in one with it
           }
         }
 #undef U
@@ -1200,6 +1309,73 @@ static bool far_rails(const int *first) {
 // what the piece is, it is built from the piece like the near wall, and what the picture
 // has there goes.
 enum { ALL_BUT = 15, PLAIN_AGAIN = 8, MEND_MOST = 192, AT_FOOT = 3, HIGHER = 3, LOWER = 6 };
+// A machine that the far rail hides in part: its columns that are seen over the rail were
+// put at the edge of the deck, the others where their own foot is, far out. So it stood in
+// two places, a slice of it on the rail. Those columns go where the rest of it is: from a
+// column beside them that has the same rows of the picture, one after the other. Where the
+// rail is the picture's own still, it stays, and what is above it goes.
+enum { JOINED = 4 };
+static bool rejoin(const int *first) {
+  for (int pass = 0; pass < 2; pass++)
+    for (int u = pass ? PIC_W - 2 : 1; pass ? u >= 0 : u < PIC_W; u += pass ? -1 : 1) {
+      const int beside = pass ? u + 1 : u - 1;
+      for (int i = first[u]; i < first[u + 1]; i++) {
+        Run *r = &s_run[i];
+        const bool with_rail = r->stands == ON_GROUND && r->rows > s_wall.h + JOINED;
+        if (r->turns || !r->rows || (r->stands != OVER_THE_RAIL && !with_rail)) continue;
+        int lowest = with_rail ? s_wall.h : 0; // of what is left of it
+        while (lowest < r->rows && !s_pixels_up[r->at + lowest]) lowest++;
+        for (int j = first[beside]; j < first[beside + 1]; j++) {
+          const Run *o = &s_run[j];
+          if (o->turns || !o->rows || o->stands != OWN_FOOT) continue;
+          const int from = r->foot - lowest < o->foot ? r->foot - lowest : o->foot, to = r->foot - r->rows > o->foot - o->rows ? r->foot - r->rows : o->foot - o->rows;
+          if (from - to < JOINED) continue;
+          if (with_rail) {
+            if (!again(i, r->x, r->y, r->dx, r->dy, (int)r->h + s_wall.h)) return false;
+            r = &s_run[i], o = &s_run[j];
+            r->at += (u32)s_wall.h, r->foot -= (s16)s_wall.h, r->rows -= (s16)s_wall.h;
+          }
+          r->x = o->x + (u - beside) * 0.5f, r->y = o->y + (u - beside) * 0.5f, r->h = o->h + (float)(o->foot - r->foot);
+          r->dx = o->dx, r->dy = o->dy, r->stands = OWN_FOOT;
+          break;
+        }
+      }
+    }
+  // One that the rail hides all along has no such column. It is a thing of its own out
+  // there, like the machines the picture shows whole: on the lowest that is seen of it,
+  // and turned to the camera. As a curtain on the rail it was a slab, seen from its edge.
+#define BEHIND_RAIL(i) (!s_run[i].turns && s_run[i].rows && s_run[i].stands == OVER_THE_RAIL)
+  for (int u = 1; u < PIC_W; u++) {
+    int to = u, lowest = -1;
+    for (; to < PIC_W; to++) {
+      bool any = false;
+      for (int i = first[to]; i < first[to + 1]; i++) {
+        const Run *r = &s_run[i];
+        if (!BEHIND_RAIL(i)) continue;
+        int k = 0;
+        while (k < r->rows && !s_pixels_up[r->at + k]) k++;
+        if (r->foot - k > lowest) lowest = r->foot - k;
+        any = true;
+      }
+      if (!any) break;
+    }
+    if (to == u) continue;
+    const float middle = (u + to) * 0.5f;
+    float x, y, h;
+    stand(middle, (float)lowest, &x, &y, &h);
+    for (int c = u; c < to && to - u <= HUT; c++)
+      for (int i = first[c]; i < first[c + 1]; i++) {
+        Run *r = &s_run[i];
+        if (!BEHIND_RAIL(i)) continue;
+        r->x = x, r->y = y, r->h = h + (float)(lowest - r->foot), r->dx = (float)c - middle, r->dy = 0;
+        r->turns = true, r->way = r->stem = 0, r->stands = OWN_FOOT;
+      }
+    u = to;
+  }
+#undef BEHIND_RAIL
+  return true;
+}
+
 static bool mend(const int *first) {
   static u8 alike[WORLD], seed[WORLD], again[WORLD], column[PIECE_H];
   for (int way = 0; way < 2; way++)
@@ -1621,7 +1797,9 @@ static bool make(void) {
     r->at = (u32)(to - s_pixels_up);
     for (int k = 0; k < r->rows; k++) to[k] = s_column[r->column * PIC_H + r->foot - 1 - k];
   }
-  if (style == FACTORY && s_edged && !far_rails(first)) return false;
+  if (style == FACTORY && s_edged) {
+    if (!far_rails(first) || !rejoin(first)) return false;
+  }
   if (s_walled && !mend(first)) return false;
   int left = 0;
   for (int i = 0; i < s_runs; i++) // those that were given up
