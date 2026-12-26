@@ -5,6 +5,7 @@
 #include "snes.h"
 #include "widescreen.h"
 #include "lights.h"
+#include "chase.h"
 
 u32 g_fb[MAX_H][MAX_W];
 int ppu_height(void) { return g.setini & 4 ? 239 : 224; }
@@ -345,10 +346,13 @@ static void render_line(int line);
 
 void ppu_line(int line) {
   if (line == 1) wide_begin_frame();
-  if (line == 1 && g_opt.lights) { lights_begin_frame(); g_light_back = 0; }
+  if (line == 1) g_light_back = 0;
+  if (line == 1 && g_opt.lights) lights_begin_frame();
+  if (line == 1 && g_opt.chase) chase_begin_frame();
   if (g_opt.interpolate) record_line(line);
   render_line(line);
   if (line == ppu_height() && g_opt.lights) lights_end_frame();
+  if (line == ppu_height() && g_opt.chase) chase_end_frame();
 }
 
 static void draw_sprites(int line);
@@ -400,8 +404,9 @@ static void render_line(int line) {
   if (!lut[15][31])
     for (int b = 0; b < 16; b++) for (int c = 0; c < 32; c++) lut[b][c] = ((c << 3 | c >> 2) * b + 7) / 15;
   const u8 *l = lut[bright];
-  u16 *tag = g_opt.lights ? g_light_tag[line - 1] : NULL;
+  u16 *tag = g_opt.lights || g_opt.chase ? g_light_tag[line - 1] : NULL;
   if (tag) lights_line(line);
+  if (g_opt.chase) chase_line(line);
   for (int i = 0; i < W; i++) {
     #define REGION(sel) ((sel) == 0 ? false : (sel) == 1 ? !win[i] : (sel) == 2 ? win[i] : true)
     bool black = REGION(clip);
@@ -422,7 +427,8 @@ static void render_line(int line) {
       g_light_under[line - 1][i] = !black && s_main[i].layer == L_BACK && (g.cgwsel & 2) && s_sub[i].layer != L_BACK ? s_sub[i].index : 0;
     }
   }
-  if (tag && line == ppu_height()) lights_apply(W, line);
+  // From behind the bike the picture is another one; the lights are made for the game's own.
+  if (tag && line == ppu_height() && !(g_opt.chase && chase_apply(W, line)) && g_opt.lights) lights_apply(W, line);
 }
 
 // ---- motion interpolation -------------------------------------------------------------------------

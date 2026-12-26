@@ -1,7 +1,8 @@
 #pragma once
 #include "snes.h"
 
-// Scenery for the ground that the tracks leave empty; used in widescreen only.
+// Scenery for the ground that the tracks leave empty; used in widescreen, and in the view
+// from behind the bike.
 void scenery_update(void); // call while a track is loaded; does nothing when it is the same one
 
 // Block at a cell of the track (128x64), as an offset like those of the level data;

@@ -78,6 +78,15 @@
       "defaults": { "night": "0" }
     },
     {
+      "id": "behind", "group": "Picture", "label": "Race view",
+      "help": "Experimental. From behind: the races are seen from behind your bike, the track in 3D. No lights and no night in this view.",
+      "choices": [
+        { "label": "From the side", "set": { "behind": "0" } },
+        { "label": "From behind", "set": { "behind": "1" } }
+      ],
+      "defaults": { "behind": "0" }
+    },
+    {
       "id": "interpolate", "group": "Picture", "label": "Smooth motion",
       "help": "Draws extra pictures between frames on displays of 75 Hz and more. Adds one frame of delay.",
       "choices": [

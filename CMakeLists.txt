@@ -68,7 +68,7 @@ foreach(name shop shop_narrow shop_two shop_two_narrow)
   list(APPEND ART_SOURCES ${GEN}/art_${name}.c)
 endforeach()
 
-add_library(core STATIC src/core/apu.c src/core/bus.c src/core/dsp.c src/core/exec.c src/core/interp.c src/core/ppu.c src/core/widescreen.c src/core/scenery.c src/core/lights.c
+add_library(core STATIC src/core/apu.c src/core/bus.c src/core/dsp.c src/core/exec.c src/core/interp.c src/core/ppu.c src/core/widescreen.c src/core/scenery.c src/core/lights.c src/core/chase.c
   src/port/rom.c ${GEN}/images.c ${ART_SOURCES} ${GEN_SOURCES})
 # The generated files are large; -O1 keeps the build short and is far more than fast enough.
 set_source_files_properties(${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")

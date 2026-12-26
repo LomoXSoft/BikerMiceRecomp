@@ -593,10 +593,11 @@ static void apply(MenuId id) {
       if (menu_is_open()) redraw();
       break;
     case M_VSYNC: if (SDL_RenderSetVSync(s_ren, s_cfg.vsync)) notify("V-Sync changes at the next start."); break;
-    case M_SPRITES: case M_OVERHAUL: case M_NIGHT:
+    case M_SPRITES: case M_OVERHAUL: case M_NIGHT: case M_BEHIND:
       g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
       g_opt.new_art = g_opt.lights = s_cfg.overhaul;
       g_opt.night = s_cfg.overhaul && s_cfg.night;
+      g_opt.chase = s_cfg.behind;
       if (menu_is_open() && !s_net) redraw();
       break;
     case M_VOLUME: play_riff(RIFF_PICK, s_cfg.volume); break; // to hear how loud it is
@@ -823,6 +824,7 @@ int main(int argc, char **argv) {
   g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
   g_opt.new_art = g_opt.lights = s_cfg.overhaul;
   g_opt.night = s_cfg.overhaul && s_cfg.night;
+  g_opt.chase = s_cfg.behind;
 
   s_win = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 768, 672,
                            SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (s_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
@@ -881,6 +883,7 @@ int main(int argc, char **argv) {
         else if (k == SDLK_F11 || (k == SDLK_RETURN && (mod & KMOD_ALT))) { s_cfg.fullscreen = !s_cfg.fullscreen; apply(M_FULLSCREEN); }
         else if (k == SDLK_F4) { s_cfg.interpolate = !s_cfg.interpolate; notify("Motion interpolation %s", s_cfg.interpolate ? "on" : "off"); }
         else if (k == SDLK_F6) { s_cfg.overhaul = !s_cfg.overhaul; apply(M_OVERHAUL); notify("Visual overhaul %s", s_cfg.overhaul ? "on" : "off"); }
+        else if (k == SDLK_F9) { s_cfg.behind = !s_cfg.behind; apply(M_BEHIND); notify("Race view: %s", s_cfg.behind ? "from behind (experimental)" : "from the side"); }
         else if (k == SDLK_F8) { s_cfg.smooth = (s_cfg.smooth + 1) % LOOKS; notify("Picture style: %s", g_look_names[s_cfg.smooth]); }
         else if (!solo) {}
         else if (k == SDLK_F5 || (k && k == s_do_key[DO_SAVE])) shortcut(M_SAVE);

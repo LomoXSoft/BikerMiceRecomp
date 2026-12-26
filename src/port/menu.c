@@ -33,6 +33,7 @@ static const Item k_picture[] = {
   SWITCH(M_SPRITES, no_sprite_limit, "Sprite flicker", "As on the console", "Reduced", NULL),
   SWITCH(M_OVERHAUL, overhaul, "Visual overhaul", "Off", "On", "New artwork, working lights, shadows\nand a moving sea. Off: the original."),
   SWITCH(M_NIGHT, night, "Time of day", "Day", "Night", "Night: dark tracks, street lamps on,\nand headlights to see by."),
+  SWITCH(M_BEHIND, behind, "Race view", "From the side", "From behind", "Experimental: the track in 3D, from behind\nyour bike. No lights in this view. Key: F9."),
 };
 static const Item k_sound[] = {
   NUMBER(M_VOLUME, volume, "Volume", 0, 100, 5, "%d", NULL),

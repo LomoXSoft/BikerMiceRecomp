@@ -1,0 +1,8 @@
+// The race seen from behind the bike, instead of from the side the game draws it from.
+#pragma once
+#include "snes.h"
+
+void chase_begin_frame(void);            // before the first line of a frame of the game
+void chase_end_frame(void);              // after its last line: where the riders are
+void chase_line(int line);               // while the PPU draws it: which part of the track it shows
+bool chase_apply(int width, int height); // on g_fb, once the picture is complete; false: this is no race, nothing was done

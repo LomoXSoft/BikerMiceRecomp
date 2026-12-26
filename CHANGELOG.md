@@ -2,6 +2,35 @@
 
 Newest first. The version is in `VERSION`.
 
+## Not released yet
+- Race view, experimental: *From behind* in the settings, page Picture, or F9 in a race. The races are seen from
+  behind your bike, with the track in 3D. Nothing is added to the game for it: the ground is the track's own
+  picture laid over the height map the game drives on, and what the picture has standing on it, houses, fences,
+  palms, walls, rails, is stood up where its foot is. The riders are the game's own drawings of each machine from
+  the side the camera sees. The counters stay where they are, two players get a view each, and it works in every
+  format. The race itself does not change, so save states and online play are as before.
+- Each kind of track is built as one scene from the game's own drawings, not taken pixel for pixel from the picture,
+  which shows everything from one side only. City: the houses are solid, with a roof and four walls; a house the
+  picture hides behind a raised road is built like the others of its size, and a street lamp holds its arm over the
+  street from whichever side it is seen, and the band of a fence hangs between its posts. Fortress: brick walls with
+  their lanterns on both sides of the road, the near one built from a piece of the far one; a wall between the
+  camera and the bike is cut down to its coping, and the camera stays inside the walls. Factory: the pipe rail on
+  both edges of the deck, its posts drawn from the side the camera is on, and the truss below it, the machines
+  standing around it, also one the picture shows behind a rail. Beach and desert: a cliff or the flank of a pier is
+  the side of the ground itself, and the side the picture does not show is given what the other side of the same
+  block shows; a hut turns to the camera like a palm does, and the strips painted on the road lie flat.
+- The beach has its piers and scaffolds as decks on posts: the sea shows between the posts and under the deck,
+  with the deck's shadow on it, and a row of stakes in the water is a row of stakes. The sea goes on to the horizon
+  on every side, so a rock far out stands in the water. A ramp seen from its back has the ground's own look, and
+  ground the picture hides behind something is filled in from the ground beside it.
+- The camera comes down with the bike off a jump, so the whole bike stays in the picture. A street lamp right at
+  the camera is left out as a whole, not its post alone. An arch or a post painted in front of a fortress wall no
+  longer pulls a strip of that wall out into the road.
+- Where one road of the city crosses over another, each view shows the road its rider is on.
+- Known limits of this view: no lights and no night; things that are sprites in the game, items and dust, only
+  appear when the game's own picture has them; a raised road has pillars but no underside; a rider right at the
+  camera is left out; what stands close to the camera shows large pixels.
+
 ## 0.1.0 - lights that work, a sea that moves
 - Lighting: what shines in the game now lights what is around it. The lanterns on the fortress walls, the torches on
   the beach, the lamps and the glowing edge in the factory, and on every track flames, explosions, the electric blue

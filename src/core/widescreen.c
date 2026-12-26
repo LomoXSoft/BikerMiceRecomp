@@ -525,7 +525,8 @@ void wide_begin_frame(void) {
   s_scene = now >= S_RACE;
   s_screen = g_opt.extra || (garage && g_opt.new_art) ? now : S_CLOSED;
   if (s_screen == S_DEMO) read_letters();
-  if (wide_track()) scenery_update(), follow_drifters();
+  if (wide_track()) follow_drifters();
+  if (wide_track() || (s_scene && g_opt.chase)) scenery_update(); // from behind the bike the empty ground shows in every format
   // one player: a single tilemap, and HDMA switches the layers off around the strip
   s_whole_wall = s_screen == S_GARAGE && (g.bgsc[1] & 3) == 3 && g.hdmaen & 0x80;
   s_two_shops = s_screen == S_GARAGE && two_players();

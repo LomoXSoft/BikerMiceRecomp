@@ -77,6 +77,9 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
   as it was
 - *Time of day* in the settings, with Visual overhaul on: *Night* dims the tracks, lights the city's street lamps
   and windows, and leaves the headlights to see by. The game has no night of its own; it is off unless you choose it.
+- *Race view* in the settings, experimental: *From behind* shows the races from behind your bike, the track in 3D,
+  built from the picture and the height map the game already has. The race itself is the same; the lights and
+  the night are not in this view. Off unless you choose it
 - Picture styles: sharp pixels, smooth, rounded edges, or the glow and lines of a 90s television, flat or curved
 - Motion interpolation for displays of 75 Hz and more
 - Replacement music from your own files
@@ -102,6 +105,7 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 | F2 / F3 / F4 | widescreen / sprite limit / motion interpolation |
 | F8 | picture style: sharp, smooth, rounded edges, 90s TV, curved 90s TV |
 | F6 | visual overhaul on or off: the new artwork, the lighting and the shadows, to compare with the game as it was |
+| F9 | race view: from the side as the game has it, or from behind your bike (experimental) |
 | F11, Ctrl+R, Esc | fullscreen, reset, quit |
 
 All settings are also in `bikermice.ini`, with a few more than the menu has. It is created on first start in the user data directory
