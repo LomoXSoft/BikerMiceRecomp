@@ -45,10 +45,21 @@ Newest first. The version is in `VERSION`.
   standing on that rail, a tall slab against the sky; the slice goes where the rest of the machine is, and
   a machine the rail hides all along is one thing out there that faces the camera. Columns one or two
   pixels wide that stood far above what is beside them, hairs against the sky, are cut down.
+- Factory, the towers: the machine that stands some hundreds of times out around each track is taken from the
+  tiles it is made of and stood up whole, one thing that faces the camera. A sign or a rail in front of one
+  used to cut it into slices that stood apart, and one with its body in the lower layer lay flat on the
+  nothing with only its head standing. What a sign hides of one half is the other half, mirrored.
+- Factory, the rails: more of the far rail is built like the near one, also where the picture has it a row up
+  or down on the steps of an edge; it was a jumble of stripes there when seen along its length. The rail of
+  an edge that runs straight up the picture is no mast any more, and a piece of what hangs under an edge no
+  longer stands far out on the nothing.
+- What stands right before the camera thins out through a mesh and is gone before it reaches it, in place of
+  a few pixels of a wall filling the side of the picture. Not in the fortress, where walls are all there is.
 - Known limits of this view: no lights and no night; things that are sprites in the game, items and dust, only
   appear when the game's own picture has them; a raised road has pillars but no underside; a rider right at the
-  camera is left out; an arch over a fortress road is left out; what passes close by the camera, a pillar, a
-  house, a ruin beside the road, shows large pixels.
+  camera is left out; an arch over a fortress road is left out; a wall beside the road shows large pixels
+  as it comes near, until the mesh takes it; in the factory a rail seen along its length right at a bend is
+  still untidy where the picture has more than the plain rail there.
 
 ## 0.1.0 - lights that work, a sea that moves
 - Lighting: what shines in the game now lights what is around it. The lanterns on the fortress walls, the torches on
