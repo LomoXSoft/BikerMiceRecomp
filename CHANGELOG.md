@@ -61,6 +61,17 @@ Newest first. The version is in `VERSION`.
   rounded: a corner of a pixel takes the colour of the two pixels it lies between where those are alike.
 - What stands right before the camera thins out through a mesh and is gone before it reaches it, in place of
   a few pixels of a wall filling the side of the picture. Not in the fortress, where walls are all there is.
+- Factory, the gaps in the rail: beside such a gap the map has a patch of ground the picture leaves empty, a
+  pit to fall into. It was taken for road, so a rail and what hangs under it were built around it, pieces
+  of pipe flying off beside the track. A pit is nothing now, the rail ends where the picture ends it, and
+  the nothing beside a raised road no longer shows that road's own picture a second time, far below.
+- Factory, the signs: the sign that hangs over the road is taken out of the picture whole and stood up as
+  one board on its pipe at the rail, across the road as the game has it, as high over a raised road as the
+  picture shows. It was cut into columns before, each standing where its lowest pixel was: pieces of a
+  board all over the road. Its writing reads from both sides, and it fades before the camera reaches it.
+- Factory, the far rail: where the picture has a few columns of it apart from the rest, they stood as a
+  thing of their own that turned to the camera, a piece of rail drawn the game's way in the middle of a
+  rail that is built: posts facing the wrong way, and no straight pipe. They are rail like the rest.
 - Known limits of this view: no lights and no night; things that are sprites in the game, items and dust, only
   appear when the game's own picture has them; a raised road has pillars but no underside; a rider right at the
   camera is left out; an arch over a fortress road is left out; a wall beside the road shows large pixels

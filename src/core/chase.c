@@ -29,7 +29,11 @@
 #include "widescreen.h"
 
 enum { PIC_W = 4096, PIC_H = 2048, WORLD = 2048, GRID = 128, PATCH = 16, MAP = 0x10000, LEVEL = 1024, NO_LEVEL = 15 };
-enum { SPIKES = 3, COVERED = 7, SLOPE = 8 }; // kinds of ground: in a fortress, the spikes of a wall; what lies behind something the picture draws in front of it; and the first of those that climb
+// The map of the track as it is taken here: the game's, but for the pits of a factory, the
+// places beside a gap in its rail that the map calls ground and the picture leaves empty,
+// where a rider that leaves the road falls. They are no ground here, only remembered.
+static u8 s_map[GRID * GRID], s_pit[GRID * GRID];
+enum { SPIKES = 3, PIT = 3, COVERED = 7, SLOPE = 8 }; // kinds of ground: in a fortress, the spikes of a wall; what lies behind something the picture draws in front of it; and the first of those that climb
 enum { GAME = 0x3a, STEP = 0x80, RACING = 6, FIRST_STEP = 6, LAST_STEP = 9, COURSE = 0xa0, PER_STYLE = 6, STYLES = 5 };
 enum { RIDERS = 6, BODY = 0x700, RECORD = 0x50, POSE = 0x00, AT = 0x08, HEIGHT = 0x14, ACT = 0x24, FACING = 0x26, LIFT = 0x4e };
 enum { AHEAD = 8, SUNK = 3, MIRRORED = 0x40, JUMP = 48, FLOATS = 3 };
@@ -83,8 +87,9 @@ enum { OPEN_SEA = 128, DECK = 6, SHADE = 80 }; // a colour is the sea's if one p
 // stands: in the factory, what it was put by: its own foot, ground the picture shows at it,
 // or the far rail that it is seen over, at the edge of the deck.
 // last, next: the runs beside it in what they are a part of, counted from 1, or 0.
-typedef struct { float x, y, h, dx, dy; u32 at; u16 column, plot, of; s16 foot, rows, base; u8 shade, low, way, stem; bool turns, built, deck; u8 stands; s32 last, next; } Run; // deck: drawn on the side of the upper road, which has that side when the camera is up there
+typedef struct { float x, y, h, dx, dy; u32 at; u16 column, plot, of; s16 foot, rows, base; u8 shade, low, way, stem; bool turns, built, deck; u8 stands; s32 last, next; u8 side; } Run; // deck: drawn on the side of the upper road, which has that side when the camera is up there
 enum { OWN_FOOT, ON_GROUND, OVER_THE_RAIL };
+enum { BOTH_SIDES, FRONT, BACK }; // side: a board with writing on it has one run for each side it is seen from
 static Run *s_run;
 static int s_runs, s_room;
 static u8 *s_pixels_up; // the pixels of all runs
@@ -141,7 +146,7 @@ static bool shown(int u, int row, float *x, float *y, float *h) {
     for (int i = 0; i < 2; i++) {
       float d = row - LEVEL + *h;
       *x = u * 0.5f - d, *y = u * 0.5f + d;
-      if (*x >= 0 && *y >= 0 && *x < WORLD && *y < WORLD && (g.wram[MAP + ((int)*y >> 4) * GRID + ((int)*x >> 4)] & 15)) *h = s_high[(int)*y * WORLD + (int)*x] * 0.5f;
+      if (*x >= 0 && *y >= 0 && *x < WORLD && *y < WORLD && (s_map[((int)*y >> 4) * GRID + ((int)*x >> 4)] & 15)) *h = s_high[(int)*y * WORLD + (int)*x] * 0.5f;
     }
     return true;
   }
@@ -198,7 +203,7 @@ static int along(const u8 *map, int i, int dx, int dy) {
 // upper of two roads is.
 static u8 *survey(void) {
   static s16 level[GRID * GRID], was[GRID * GRID], deck[GRID * GRID], top[GRID * GRID];
-  const u8 *map = g.wram + MAP;
+  const u8 *map = s_map;
   for (int i = 0; i < GRID * GRID; i++) level[i] = !(map[i] & 15) ? -1 : map[i] >> 4 == NO_LEVEL ? -2 : (map[i] >> 4) * PATCH;
   // One patch far above all that is around it is no ground, it is in the way: the trunk of a
   // palm. What it is stands in the picture, on ground as high as its neighbours.
@@ -630,7 +635,7 @@ static bool blank(int place) {
   return c == v || (abs((c & 31) - (v & 31)) <= 1 && abs((c >> 5 & 31) - (v >> 5 & 31)) <= 1 && abs((c >> 10 & 31) - (v >> 10 & 31)) <= 1);
 }
 static void shows(void) {
-  const u8 *map = g.wram + MAP;
+  const u8 *map = s_map;
   memset(s_seen, 0, (size_t)PIC_W * PIC_H);
   for (int c = 0; c < GRID * GRID; c++) { // every patch of ground, at each half of a point; the highest is in front
     if (!(map[c] & 15)) continue;
@@ -831,7 +836,7 @@ static bool is_roof(const Flat *f, int part) { // it fills so many hundredths of
 static bool on_road(const House *o) {
   for (int y = (o->y0 + INSIDE) >> 4; y <= (o->y1 - INSIDE) >> 4; y++)
     for (int x = (o->x0 + INSIDE) >> 4; x <= (o->x1 - INSIDE) >> 4; x++)
-      if (x >= 0 && y >= 0 && x < GRID && y < GRID && (g.wram[MAP + y * GRID + x] & 15) && g.wram[MAP + y * GRID + x] >> 4 != NO_LEVEL) return true; // ground without a level may be what a raised road hides
+      if (x >= 0 && y >= 0 && x < GRID && y < GRID && (s_map[y * GRID + x] & 15) && s_map[y * GRID + x] >> 4 != NO_LEVEL) return true; // ground without a level may be what a raised road hides
   return false;
 }
 static int snap(int at) { // the houses stand on a grid of eight
@@ -936,7 +941,7 @@ static bool built(float x, float y, float ground, float dx, float dy, const u8 *
     if (!more) return false;
     s_run = more, s_room = room;
   }
-  s_run[s_runs++] = (Run){x, y, ground, dx, dy, (u32)(pixels - s_pixels_up), 0, 0, (u16)of, 0, (s16)h, 0, (u8)shade, (u8)low, 0, 0, false, true, false, OWN_FOOT, 0, 0};
+  s_run[s_runs++] = (Run){x, y, ground, dx, dy, (u32)(pixels - s_pixels_up), 0, 0, (u16)of, 0, (s16)h, 0, (u8)shade, (u8)low, 0, 0, false, true, false, OWN_FOOT, 0, 0, 0};
   return true;
 }
 
@@ -1135,10 +1140,11 @@ static bool house_walls(void) {
 enum { PIECE = 64, PIECE_H = 128, COPING = 9, LOW_WALL = 40, ALIKE = 64, SKIPPED = 3, RAIL_GAP = 10 };
 typedef struct { u32 at; int h; bool along_x; } Piece; // where its pixels are, a column after the other, each from its foot up and 0 where it has none; how high it is; and the way its edge ran. The picture draws the other way as in a mirror
 static Piece s_wall, s_skirt;
-static inline bool is_ground(int cx, int cy) { return cx >= 0 && cy >= 0 && cx < GRID && cy < GRID && (g.wram[MAP + cy * GRID + cx] & 15); }
+static inline bool is_ground(int cx, int cy) { return cx >= 0 && cy >= 0 && cx < GRID && cy < GRID && (s_map[cy * GRID + cx] & 15); }
 // Ground of the fortress that lies behind something the picture draws in front of it. Some
 // of its tracks have a kind of ground for that, the others have road without a level there.
-static inline bool covered(int c) { return (g.wram[MAP + c] & 15) == COVERED || (s_walled && g.wram[MAP + c] == (NO_LEVEL << 4 | 1)); }
+static inline bool nothing(int cx, int cy) { return !is_ground(cx, cy) && !(cx >= 0 && cy >= 0 && cx < GRID && cy < GRID && s_pit[cy * GRID + cx]); } // and no pit: an edge with its rail
+static inline bool covered(int c) { return (s_map[c] & 15) == COVERED || (s_walled && s_map[c] == (NO_LEVEL << 4 | 1)); }
 // What a column of the picture has from a row on, up or down: the nearest first, over gaps
 // no longer than this. Gives how far it reaches. clear: the colour of nothing is a gap, too.
 static int column_from(int u, int row, int step, int gap, bool clear, u8 *out) {
@@ -1185,8 +1191,8 @@ static bool piece(bool hangs, bool lowest, int gap, bool clear, Piece *out) {
     for (int way = 0; way < 2; way++) // the edges that run along y, then those along x
       for (int line = 1; line < GRID - 1; line++)
         for (int c = 1; c < GRID - 1;) {
-#define EDGE(c) (hangs ? (way ? is_ground(c, line) && !is_ground(c, line + 1) : is_ground(line, c) && !is_ground(line - 1, c)) \
-                       : (way ? is_ground(c, line) && !is_ground(c, line - 1) : is_ground(line, c) && !is_ground(line + 1, c)))
+#define EDGE(c) (hangs ? (way ? is_ground(c, line) && nothing(c, line + 1) : is_ground(line, c) && nothing(line - 1, c)) \
+                       : (way ? is_ground(c, line) && nothing(c, line - 1) : is_ground(line, c) && nothing(line + 1, c)))
           if (!EDGE(c)) { c++; continue; }
           const int c0 = c;
           while (c < GRID - 1 && EDGE(c)) c++;
@@ -1248,7 +1254,7 @@ static bool piece(bool hangs, bool lowest, int gap, bool clear, Piece *out) {
 // rail. By the way the edge runs, its line, and how far along it. What else a run has there
 // stays: a machine behind the rail, seen between its posts. Not the floor before the rail,
 // which the picture has on the same tiles and which would stand up under it.
-enum { MOSTLY = 7, STRETCH = 32, NEARLY = 28, MENDED = 4, LEFT_OVER = 4, FLOOR = 48, UP_SLOPE = 12 };
+enum { MOSTLY = 7, STRETCH = 32, NEARLY = 28, MENDED = 4, LEFT_OVER = 4, FLOOR = 48, UP_SLOPE = 12, OF_RAIL = 4 };
 static u8 (*s_far)[GRID + 1][WORLD];
 static bool far_rails(const int *first) {
   static u8 column[PIECE_H], alike[WORLD], level[WORLD]; // level: so many rows of a rail that is none of the piece
@@ -1258,7 +1264,7 @@ static bool far_rails(const int *first) {
   for (int way = 0; way < 2; way++)
     for (int line = 1; line < GRID - 1; line++)
       for (int c = 1; c < GRID - 1;) {
-#define EDGE(c) (way ? is_ground(c, line) && !is_ground(c, line - 1) : is_ground(line, c) && !is_ground(line + 1, c))
+#define EDGE(c) (way ? is_ground(c, line) && nothing(c, line - 1) : is_ground(line, c) && nothing(line + 1, c))
         if (!EDGE(c)) { c++; continue; }
         const int c0 = c;
         while (c < GRID - 1 && EDGE(c)) c++;
@@ -1287,13 +1293,16 @@ static bool far_rails(const int *first) {
           // for that, a pipe that lies level: nothing of the piece. Where no more stands on
           // the edge than a rail is high, that is the rail still, and all of it goes.
           level[a] = 0;
-          if (!alike[a] && (g.wram[MAP + y / PATCH * GRID + (x - !way) / PATCH] & 15) >= SLOPE) {
+          if (!alike[a] && (s_map[y / PATCH * GRID + (x - !way) / PATCH] & 15) >= SLOPE) {
             const int tall = column_from(u, row, -1, RAIL_GAP, true, column);
             if (tall && tall <= s_wall.h + UP_SLOPE) alike[a] = 1, level[a] = (u8)tall;
           }
           row = from[a];
-          for (int j = first[u]; j < first[u + 1]; j++) // a thing that turns is no rail
-            if (s_run[j].turns && s_run[j].rows && row < s_run[j].foot && row >= s_run[j].foot - s_run[j].rows) alike[a] = 0;
+          // A thing that turns is no rail, unless it is nothing but rail: a few columns of it
+          // that the picture has apart from the rest, which stood as a thing of their own,
+          // drawn as the game draws them, in a rail that is built.
+          for (int j = first[u]; j < first[u + 1]; j++)
+            if (s_run[j].turns && s_run[j].rows && row < s_run[j].foot && row >= s_run[j].foot - s_run[j].rows && (level[a] || s_run[j].rows > s_wall.h + OF_RAIL)) alike[a] = 0;
         }
         for (int a = a0; a + STRETCH <= a1; a++) { // where nearly all of a stretch is the piece, all of it is
           int n = 0;
@@ -1315,7 +1324,7 @@ static bool far_rails(const int *first) {
             u8 *pixels = s_pixels_up + r->at;
             int left = 0, above = 0;
             const int foot = r->foot - 1 - from[a]; // where the rail begins in the run
-            if (r->turns || foot < 0 || foot >= r->rows) continue;
+            if (foot < 0 || foot >= r->rows || (r->turns && (level[a] || r->rows > s_wall.h + OF_RAIL))) continue;
             if (foot <= FLOOR) memset(pixels, 0, (size_t)foot);
             const int rail = level[a] ? level[a] : s_wall.h;
             for (int k = 0; k < rail && foot + k < r->rows; k++)
@@ -1519,12 +1528,96 @@ static bool stand_towers(void) {
   return true;
 }
 
+// A sign of the factory hangs over the road, from a pipe that stands on the rail. The game
+// draws it as it draws all that runs one way of the track, aslant, and the view cut that
+// into columns, each standing where its lowest pixel was: a board in pieces all over the
+// road. It is taken out of the picture whole and made straight: a board along its way of
+// the track, on its pipe at the rail. From behind, its writing is turned to be read.
+enum { SIGN_W = 16, SIGN_H = 18, SIGNS = 64, SIGN_ROWS = 152, SIGN_FOOT = 112, SIGN_BEND = 99, SIGN_UP = 8, FACE_LEFT = 1, FACE_RIGHT = 63, FACE_LOW = 63, FACE_TOP = 92, BOARD = 0x2b0, FLIPPED = 0x4000, PIPE_LEFT = 104, PIPE_RIGHT = 119, PIPE_AGAIN = 8, ON_RAIL = 40 };
+static const u8 k_sign[SIGN_H][2] = { // the tiles of each of its rows, from the first to the last: the board to the left, the pipe to the right
+  {0, 1}, {0, 3}, {0, 5}, {0, 7}, {0, 8}, {0, 9}, {2, 11}, {4, 11}, {6, 13}, {10, 14}, {12, 14}, {13, 14}, {13, 15}, {13, 15}, {12, 15}, {12, 14}, {13, 14}, {13, 14},
+};
+typedef struct { s16 x, y, h, rows; bool turned; u32 at; } Sign; // where its pipe stands, and its pixels: column by column, from the lowest up
+static Sign s_sign[SIGNS];
+static int s_signs;
+static inline bool of_sign(u16 e) {
+  const int tile = e & 0x3ff;
+  return (tile >= 0x27b && tile <= 0x2a3) || (tile >= 0x2b0 && tile <= 0x2ff);
+}
+static bool signs(void) {
+  s_signs = 0;
+  for (int ty = 0; ty + SIGN_H < PIC_H / 8; ty++)
+    for (int tx = 0; tx + SIGN_W <= PIC_W / 8 && s_signs < SIGNS; tx++) {
+      const bool plain = (tile_at(0, tx, ty + 1) & (FLIPPED | 0x3ff)) == BOARD, turned = (tile_at(0, tx + SIGN_W - 1, ty + 1) & (FLIPPED | 0x3ff)) == (BOARD | FLIPPED);
+      if (plain == turned) continue;
+      bool whole = true;
+      for (int r = 0; r < SIGN_H && whole; r++)
+        for (int c = k_sign[r][0]; c <= k_sign[r][1] && whole; c++) whole = of_sign(tile_at(0, tx + (turned ? SIGN_W - 1 - c : c), ty + r));
+      if (!whole) continue;
+      // The pipe ends over the rail of a road, and the higher the road, the higher over it: on
+      // a post of the rail that is as much longer. Which road it is, that tells: the one
+      // whose edge is under the pipe if the sign is as high as that.
+      const int foot = tx * 8 + (turned ? SIGN_W * 8 - SIGN_FOOT : SIGN_FOOT), ground = (ty + SIGN_H) * 8 + SIGN_UP;
+      int level = -1, x = 0, y = 0;
+      for (int l = 0; l < NO_LEVEL && level < 0; l++) {
+        const int nearer = 2 * (ground - LEVEL + l * PATCH);
+        x = (foot - nearer) / 2, y = (foot + nearer) / 2;
+        const int in_x = turned ? x + PATCH / 2 : x, in_y = turned ? y : y - PATCH / 2, out_x = turned ? x - PATCH / 2 : x, out_y = turned ? y : y + PATCH / 2;
+        if (in_x < 0 || in_y < 0 || out_x < 0 || in_x >= WORLD || in_y >= WORLD || out_y >= WORLD) continue;
+        const u8 in = s_map[(in_y / PATCH) * GRID + in_x / PATCH], out = s_map[(out_y / PATCH) * GRID + out_x / PATCH];
+        if ((in & 15) && in >> 4 == l && !((out & 15) && out >> 4 == l)) level = l;
+      }
+      if (level < 0) continue;
+      const int rise = level * (PATCH / 2), rows = SIGN_ROWS + rise;
+      const u32 size = (u32)((SIGN_W * 8 + FACE_RIGHT - FACE_LEFT + 1) * rows);
+      u8 *to = keep(size);
+      if (!to) return false;
+      memset(to, 0, size);
+      for (int r = 0; r < SIGN_H; r++)
+        for (int c = k_sign[r][0] * 8; c < (k_sign[r][1] + 1) * 8; c++)
+          for (int k = 0; k < 8; k++) {
+            u8 *at = s_up + ((ty + r) * 8 + k) * PIC_W + tx * 8 + (turned ? SIGN_W * 8 - 1 - c : c);
+            // the board and its arm run aslant, half a row down with each column; the pipe stands
+            const int up = rise + (SIGN_H - r) * 8 + SIGN_UP - 1 - k - (c < SIGN_BEND ? (SIGN_BEND + 1 - c) / 2 : 0);
+            if (*at && up >= 0 && up < rows) to[c * rows + up] = *at;
+            *at = 0;
+          }
+      for (int c = PIPE_LEFT; c <= PIPE_RIGHT; c++) // the post is the rail's, and the rail is built: the pipe goes on down to it
+        for (int up = rise + SIGN_UP - 1; up >= ON_RAIL; up--) to[c * rows + up] = to[c * rows + up + PIPE_AGAIN];
+      for (int c = FACE_LEFT; c <= FACE_RIGHT; c++) { // the same columns with the writing the other way round
+        u8 *other = to + (SIGN_W * 8 + c - FACE_LEFT) * rows;
+        memcpy(other, to + c * rows, (size_t)rows);
+        memcpy(other + rise + FACE_LOW, to + (FACE_LEFT + FACE_RIGHT - c) * rows + rise + FACE_LOW, FACE_TOP - FACE_LOW + 1);
+      }
+      s_sign[s_signs++] = (Sign){(s16)x, (s16)y, (s16)(level * PATCH), (s16)rows, turned, (u32)(to - s_pixels_up)};
+    }
+  return true;
+}
+static bool stand_signs(void) {
+  for (int i = 0; i < s_signs; i++) {
+    const Sign *o = &s_sign[i];
+    for (int side = FRONT; side <= BACK; side++)
+      for (int c = 0; c < SIGN_W * 8; c++) {
+        const bool other = side == BACK && c >= FACE_LEFT && c <= FACE_RIGHT;
+        const u8 *pixels = s_pixels_up + o->at + (size_t)(other ? SIGN_W * 8 + c - FACE_LEFT : c) * (size_t)o->rows;
+        int low = 0, rows = o->rows;
+        while (rows && !pixels[rows - 1]) rows--;
+        while (low < rows && !pixels[low]) low++;
+        if (low == rows) continue;
+        const float along = (float)(o->turned ? SIGN_FOOT - 1 - c : c - SIGN_FOOT);
+        if (!built(o->turned ? o->x + along : o->x, o->turned ? o->y : o->y + along, (float)(o->h + low), o->turned ? 1 : 0, o->turned ? 0 : 1, pixels + low, rows - low, 0, 0, 0)) return false;
+        s_run[s_runs - 1].side = (u8)side;
+      }
+  }
+  return true;
+}
+
 static bool mend(const int *first) {
   static u8 alike[WORLD], seed[WORLD], again[WORLD], column[PIECE_H];
   for (int way = 0; way < 2; way++)
     for (int line = 1; line < GRID - 1; line++)
       for (int c = 1; c < GRID - 1;) {
-#define EDGE(c) (way ? is_ground(c, line) && !is_ground(c, line - 1) : is_ground(line, c) && !is_ground(line + 1, c))
+#define EDGE(c) (way ? is_ground(c, line) && nothing(c, line - 1) : is_ground(line, c) && nothing(line + 1, c))
         if (!EDGE(c)) { c++; continue; }
         const int c0 = c;
         while (c < GRID - 1 && EDGE(c)) c++;
@@ -1546,7 +1639,7 @@ static bool mend(const int *first) {
             same += one, top += one && k >= s_wall.h - COPING;
           }
           bool stands = false, over = false; // a wall the picture has, but no run of it at its foot, is no wall here either
-          const int kind = g.wram[MAP + (way ? line * GRID + a / PATCH : a / PATCH * GRID + line)] & 15;
+          const int kind = s_map[(way ? line * GRID + a / PATCH : a / PATCH * GRID + line)] & 15;
           seed[a] = again[a] = 0;
           for (int j = first[u]; j < first[u + 1]; j++) {
             if (s_run[j].turns || !s_run[j].rows || abs(s_run[j].base - row) > AT_FOOT) continue;
@@ -1647,7 +1740,7 @@ static bool walls(int low, bool trim) {
             continue;
           }
           const bool rail = !s_walled && (!ex || !ey), taken = rail && shown && s_far[!ey][(int)(ey ? x : y) / PATCH][(int)(ey ? y : x)];
-          if ((!shown || taken) && s_wall.h) {
+          if ((!shown || taken) && s_wall.h && nothing(cx + ox, cy + oy)) { // no rail at a pit
             if (!built(x, y, h, (float)ex / steps, (float)ey / steps, s_pixels_up + s_wall.at + (size_t)wall_at * s_wall.h, s_wall.h, 0, 0, low)) return false;
             if (rail) s_run[s_runs - 1].way = ey ? 2 : 1;
           }
@@ -1668,7 +1761,7 @@ enum { MIRROR_MOST = 12, AT_END = 4 };
 static void uncover(void) {
   static const s8 k_way[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
   static u8 way[GRID * GRID], far[GRID * GRID], wide[GRID * GRID]; // which way the road is, how many patches away, and how many of them it is wide there
-  const u8 *map = g.wram + MAP;
+  const u8 *map = s_map;
   bool any = false;
 #define HIGH(c) s_high[((c) / GRID * PATCH + PATCH / 2) * WORLD + (c) % GRID * PATCH + PATCH / 2]
   for (int c = 0; c < GRID * GRID; c++) {
@@ -1721,7 +1814,7 @@ enum { CLIFF = 20, CLIFF_MOST = 80, FOOT_ROWS = 6, TOP_ROWS = 6, FACES = 24 };
 static Face s_face[FACES];
 static int s_faces;
 static void faces(void) {
-  const u8 *map = g.wram + MAP;
+  const u8 *map = s_map;
   s_faces = 0;
   for (int way = 0; way < 2; way++) // those that look to -x, which run along y; and those that look to +y
     for (int a = 1; a < GRID - 1; a++) { // each line between two rows of patches
@@ -1764,6 +1857,53 @@ static int by_plot(const void *a, const void *b) {
 }
 
 enum { AT_EDGE = 8, FAR_OUT = 3 };
+// The pits of a factory. All ground of that kind that lies together is one, if the picture
+// has nothing where it would show it: of its points that have no other ground there and
+// nothing stands in front of, most by far in the colour of nothing.
+static void pits(void) {
+  enum { EVERY = 2, SEEN = 64 };
+  static u32 count[256];
+  static u16 stack[GRID * GRID], part[GRID * GRID];
+  int none = 0;
+  memset(count, 0, sizeof count);
+  for (size_t i = 0; i < (size_t)PIC_W * PIC_H; i += 7)
+    if (!s_up[i]) count[s_ground[i]]++;
+  for (int c = 1; c < 256; c++)
+    if (count[c] > count[none]) none = c;
+  for (int from = 0; from < GRID * GRID; from++) {
+    if ((s_map[from] & 15) != PIT || s_pit[from]) continue;
+    int parts = 0, top = 0, seen = 0, empty = 0;
+    stack[top++] = (u16)from, s_pit[from] = 2;
+    while (top) {
+      const int c = stack[--top], cx = c % GRID, cy = c / GRID, level = (s_map[c] >> 4) * PATCH;
+      part[parts++] = (u16)c;
+      for (int k = 0; k < 4; k++) {
+        const int x = cx + (k == 0) - (k == 1), y = cy + (k == 2) - (k == 3);
+        if (x >= 0 && y >= 0 && x < GRID && y < GRID && (s_map[y * GRID + x] & 15) == PIT && !s_pit[y * GRID + x]) s_pit[y * GRID + x] = 2, stack[top++] = (u16)(y * GRID + x);
+      }
+      if (s_map[c] >> 4 == NO_LEVEL) continue;
+      for (int y = cy * PATCH; y < (cy + 1) * PATCH; y += EVERY)
+        for (int x = cx * PATCH; x < (cx + 1) * PATCH; x += EVERY) {
+          bool hidden = false;
+          for (int other = 0; other < NO_LEVEL * PATCH && !hidden; other += PATCH) { // ground higher or lower that is drawn at the same place
+            const int up = other - level, hx = x - up, hy = y + up, m = up && hx >= 0 && hy >= 0 && hx < WORLD && hy < WORLD ? s_map[hy / PATCH * GRID + hx / PATCH] : 0;
+            const int its = (m >> 4) * PATCH;
+            hidden = (m & 15) && (m & 15) != PIT && m >> 4 != NO_LEVEL && (its == other || ((m & 15) >= SLOPE && abs(its - other) <= PATCH));
+          }
+          const int at = (((y - x) >> 1) + LEVEL - level) * PIC_W + x + y;
+          if (hidden || at < 0 || at >= PIC_W * PIC_H || s_up[at]) continue;
+          seen++, empty += g.cgram[s_ground[at]] == g.cgram[none];
+        }
+    }
+    const bool pit = seen >= SEEN && empty * 3 >= seen * 2; // the rest is what hangs from the road beside it
+    for (int i = 0; i < parts; i++) {
+      s_pit[part[i]] = pit ? 1 : 2;
+      if (pit) s_map[part[i]] = 0;
+    }
+  }
+  for (int c = 0; c < GRID * GRID; c++) s_pit[c] = s_pit[c] == 1;
+}
+
 // Each run with the one before it and the one after it in the wall, the rail or the thing
 // they are columns of: what is drawn large has its steps rounded by what is beside it.
 enum { PER_UNIT = 4, TOGETHER = 64 };
@@ -1786,7 +1926,7 @@ static bool in_a_row(void) {
     Run *r = &s_run[i];
     for (int j = head[joint(r, true) & (size - 1)]; j >= 0; j = more[j]) {
       Run *n = &s_run[j];
-      if (j == i || n->last || n->turns != r->turns || n->built != r->built || n->of != r->of || n->way != r->way || n->shade != r->shade || fabsf(n->h - r->h) > TOGETHER) continue;
+      if (j == i || n->last || n->turns != r->turns || n->built != r->built || n->of != r->of || n->way != r->way || n->shade != r->shade || n->side != r->side || fabsf(n->h - r->h) > TOGETHER) continue;
       if (r->turns ? n->x != r->x || n->y != r->y || fabsf(n->dx - r->dx - 1) > 0.25f
                    : fabsf(n->x - r->x - r->dx) > 0.25f || fabsf(n->y - r->y - r->dy) > 0.25f || n->dx * r->dx + n->dy * r->dy <= 0) continue;
       r->next = j + 1, n->last = i + 1;
@@ -1808,12 +1948,15 @@ static bool make(void) {
   s_hollow = style == FORTRESS || style == FACTORY, s_hangs = style == FACTORY;
   paint(0, s_up);
   paint(1, s_ground);
+  memcpy(s_map, g.wram + MAP, sizeof s_map);
+  memset(s_pit, 0, sizeof s_pit);
+  if (s_hangs) pits();
   memset(s_water, 0, sizeof s_water);
   s_sea = style == BEACH;
   if (s_sea) { // the colours of the sea: where the map has water all around, the deep and the shallows apart
     static u32 count[2][256];
     u32 all[2] = {0, 0};
-    const u8 *map = g.wram + MAP;
+    const u8 *map = s_map;
     memset(count, 0, sizeof count);
     for (int cy = 1; cy < GRID - 1; cy++)
       for (int cx = 1; cx < GRID - 1; cx++) {
@@ -1856,7 +1999,7 @@ static bool make(void) {
   for (int v = 0; v < PIC_H; v++) for (int u = PIC_W - 1; u > 0; u--) WIDEN(v * PIC_W + u, v * PIC_W + u - 1);
 #undef WIDEN
   s_kept = 0, s_houses = 0, s_in_front = over;
-  if (style == FACTORY && !towers()) { free(over); return false; }
+  if (style == FACTORY && !(towers() && signs())) { free(over); return false; }
   const bool housed = style != CITY || houses(); // the houses first: one may stand in front of a raised road
   for (size_t i = 0; i < size; i++)
     if (s_up[i] && over[i]) s_ground[i] = s_up[i], s_up[i] = 0;
@@ -1902,7 +2045,7 @@ static bool make(void) {
     for (int y = 0; y < WORLD; y += 2)
       for (int x = 0; x < WORLD; x += 2) {
         const int h = s_low[y * WORLD + x] / 2, at = (((y - x) >> 1) + LEVEL - h) * PIC_W + x + y;
-        if (!s_seen[at] || abs((s_seen[at] - 1) * 2 - h) <= OTHER) count[g.wram[MAP + (y >> 4) * GRID + (x >> 4)] & 15][s_ground[at]]++;
+        if (!s_seen[at] || abs((s_seen[at] - 1) * 2 - h) <= OTHER) count[s_map[(y >> 4) * GRID + (x >> 4)] & 15][s_ground[at]]++;
       }
     for (int kind = 0; kind < 16; kind++)
       for (int c = 1; c < 256; c++)
@@ -1913,7 +2056,7 @@ static bool make(void) {
   // within them lies flat.
   for (int y = 0; face && s_open && y < WORLD; y++)
     for (int x = 0; x < WORLD; x++) {
-      const int kind = g.wram[MAP + (y >> 4) * GRID + (x >> 4)] & 15;
+      const int kind = s_map[(y >> 4) * GRID + (x >> 4)] & 15;
       if (kind != PAD && kind != MIRE) continue;
       const int w = ((y - x) >> 1) + LEVEL - s_low[y * WORLD + x] / 2;
       for (int v = w - PAD_RIM; v <= w + PAD_RIM; v++)
@@ -1988,7 +2131,7 @@ static bool make(void) {
   if (style == FACTORY && s_edged) {
     if (!far_rails(first) || !rejoin(first)) return false;
   }
-  if (style == FACTORY && !stand_towers()) return false;
+  if (style == FACTORY && !(stand_towers() && stand_signs())) return false;
   if (s_walled && !mend(first)) return false;
   int left = 0;
   for (int i = 0; i < s_runs; i++) // those that were given up
@@ -2255,6 +2398,7 @@ enum { SHADOW_ROUND = 9, SHADOW = 96, BEHIND = 36, FLOOR_BACK = 3, UNLIT = 28, S
 // thins out towards the camera instead, through a mesh, and is gone before it gets there.
 // Not the walls of the fortress: there is nothing behind them to be seen through them.
 static const float k_full = 64, k_gone = 28;
+static const float k_sign_full = 120, k_sign_gone = 64; // a sign hangs where the camera is, and is gone before it is all the camera sees
 // What is drawn larger than this, in pixels of the screen to one of its own, has the steps
 // of its slanting lines rounded: a corner of a pixel takes the colour of the two pixels it
 // lies between, where those are of one colour and the two across from them are not.
@@ -2404,7 +2548,7 @@ static u64 s_aside_at[2]; // the frame it was last asked for
 // the map has as ground of a kind of its own although they are in the wall.
 static bool room(int px, int py) {
   if (px < 0 || py < 0 || !is_ground(px / PATCH, py / PATCH)) return false;
-  return !s_walled || (g.wram[MAP + py / PATCH * GRID + px / PATCH] & 15) != SPIKES;
+  return !s_walled || (s_map[py / PATCH * GRID + px / PATCH] & 15) != SPIKES;
 }
 static bool roomy(float x, float y, int clear) {
   for (int k = 0; k < 9; k++)
@@ -2445,7 +2589,7 @@ enum { ASIDE_MOST = 160 };
 static inline bool known(float x, float y, float u, float w, float h, int *colour) {
   *colour = ground(u, w);
   if (elsewhere(u, w, h)) return false;
-  return !s_sea || *colour <= 0 || s_water[*colour] || (x >= 0 && y >= 0 && x < WORLD && y < WORLD && (g.wram[MAP + ((int)y >> 4) * GRID + ((int)x >> 4)] & 15));
+  return !s_sea || *colour <= 0 || s_water[*colour] || (x >= 0 && y >= 0 && x < WORLD && y < WORLD && (s_map[((int)y >> 4) * GRID + ((int)x >> 4)] & 15));
 }
 static int floor_at(float x, float y, float h) {
   const float u = x + y, w = (y - x) * 0.5f + LEVEL - h;
@@ -2454,6 +2598,9 @@ static int floor_at(float x, float y, float h) {
     return c > 0 && s_water[c] ? c : s_deep;
   }
   int c = ground(u, w), further;
+  // The nothing a factory stands in is drawn where the picture has the road that is beside
+  // it and above it: no second road down there.
+  if (s_hangs && h < OTHER && elsewhere(u, w, h)) return s_void;
   if (!s_open || known(x, y, u, w, h, &c)) return c;
   for (int d = 1; d <= ASIDE_MOST; d++)
     for (int side = -1; side <= 1; side += 2) {
@@ -2461,7 +2608,7 @@ static int floor_at(float x, float y, float h) {
       if (fabsf(high(x + by * 0.5f, y + by * 0.5f) - h) > 1 || !known(x + by * 0.5f, y + by * 0.5f, u + by, w, h, &c)) continue;
       return fabsf(high(x + by, y + by) - h) <= 1 && known(x + by, y + by, u + 2 * by, w, h, &further) ? further : c;
     }
-  return s_plain[(x < 0 || y < 0 || x >= WORLD || y >= WORLD ? 0 : g.wram[MAP + ((int)y >> 4) * GRID + ((int)x >> 4)]) & 15];
+  return s_plain[(x < 0 || y < 0 || x >= WORLD || y >= WORLD ? 0 : s_map[((int)y >> 4) * GRID + ((int)x >> 4)]) & 15];
 }
 
 // What is seen through a gap in the side of a pier. The line of sight goes on under the
@@ -2752,7 +2899,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
       if (za < k_near || zb < k_near || (za > k_far && zb > k_far)) continue;
       const float foot = ax * v.rx + ay * v.ry - v.lean * za / v.back, beside = fabsf(foot + (r->turns ? r->dx : 0));
       // A thing that turns goes as a whole if its foot is in the way: not its post alone, with the arm left in the air.
-      if (r->of ? away[r->of - 1] : !r->low && za < v.back - k_before && (beside < k_window || (r->turns && fabsf(foot) < k_window))) continue;
+      if (r->of ? away[r->of - 1] : !r->low && !r->side && za < v.back - k_before && (beside < k_window || (r->turns && fabsf(foot) < k_window))) continue;
       if (r->deck && s_two && s_above[p]) continue;
       float xa, xb;
       if (r->turns) {
@@ -2767,6 +2914,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
       }
       else xa = v.half + (ax * v.rx + ay * v.ry) * v.focal / za, xb = v.half + (bx * v.rx + by * v.ry) * v.focal / zb;
       const bool behind = !r->turns && ax * r->dy - ay * r->dx < 0, back = behind && !r->built && !r->low && r->rows >= FENCE; // a fence is the same from both sides, as the game draws it
+      if (r->side && (r->side == BACK) != behind) continue;
       // A wall of the fortress, cut: all of it from behind, and less and less beside the line to
       // the rider if the rider is behind it. Not one the rider is in front of, however near:
       // which side that is goes by the way the wall runs, not by each column's own, as a rider
@@ -2802,7 +2950,8 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
         if (y1 < y0) y0 = y1 = (int)floorf((yt + yb) * 0.5f);
         if (y0 < top) y0 = top;
         if (y1 >= bottom) y1 = bottom - 1;
-        const int part = hazy(z), solid = s_walled || z >= k_full ? 16 : (int)((z - k_gone) * 16 / (k_full - k_gone));
+        const float full = r->side ? k_sign_full : k_full, gone = r->side ? k_sign_gone : k_gone;
+        const int part = hazy(z), solid = s_walled || z >= full ? 16 : (int)((z - gone) * 16 / (full - gone));
         if (solid <= 0) continue;
         for (int y = y0; y <= y1; y++) {
           if (z >= s_depth[y][x] || k_mesh[y & 3][x & 3] >= solid) continue;
