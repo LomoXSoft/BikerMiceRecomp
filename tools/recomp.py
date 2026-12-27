@@ -11,7 +11,7 @@ to the dispatcher in src/core/exec.c, which picks the block for the actual
 machine state and falls back to the interpreter when there is none. Missing
 coverage therefore costs speed, never correctness.
 
-    recomp.py ROM --hints FILE [--live FILE] --tag usa --out DIR [--shards N]
+    recomp.py ROM --hints FILE [--live FILE] [--hooks FILE] --tag usa --out DIR [--shards N]
     recomp.py ROM --hints FILE --learn COVERAGE     add seeds from a coverage dump
 """
 import argparse
@@ -287,10 +287,12 @@ def label(key):
     return f'L_{key[0]:06X}_{key[1]}'
 
 
-def emit_insn(i, goto, live=()):
+def emit_insn(i, goto, live=(), hooks=()):
     is_live = i.pc in live
     last = f'live8(0x{i.pc + i.size - 1:06X})' if is_live else f'0x{i.last:02X}'
     fetch = f'{"FETCH_FAST" if i.pc & 0x800000 else "FETCH_SLOW"}({i.size}, {last});'
+    if i.pc in hooks:  # the host may look at the machine, and change it, before this instruction
+        fetch = f'HOOK(0x{i.pc:06X}); {fetch}'
     m, x, n, nxt = i.mx >> 1, i.mx & 1, i.name, i.next & 0xFFFF
     if n in COND:
         return f'{fetch} if ({COND[n]}) {{ IO(); {goto(i.arg, i.mx)} }}', True
@@ -314,14 +316,14 @@ def emit_insn(i, goto, live=()):
         step = 1 if n == 'MVN' else -1
         return f'{fetch} block_move(0x{i.arg:04X}, {step}, {x}); if (g.a != 0xffff) {{ {goto(i.pc, i.mx)} }}', True
     arg = '0' if i.size == 1 else f'0x{i.arg & (0xFFFF if n == "PER_imm" else 0xFFFFFF):0{(i.size - 1) * 2}X}'
-    if is_live:
-        if not n.endswith('_imm') or i.size != 3:
-            sys.exit(f'{i.pc:06X}: only 16-bit immediates can be live operands')
+    if is_live:  # a 16-bit immediate, or the address of an absolute operand
+        if i.size != 3 or n.split('_')[-1] not in ('imm', 'abs', 'abx', 'aby'):
+            sys.exit(f'{i.pc:06X}: only 16-bit immediates and absolute addresses can be live operands')
         arg = f'live16(0x{i.pc + 1:06X})'
     return f'{fetch} {n}({arg}, {m}, {x});', True
 
 
-def generate(prog, tag, out, shards, sha1, live):
+def generate(prog, tag, out, shards, sha1, live, hooks=()):
     owner, funcs = prog.functions()
     table = []
     files = [[] for _ in range(shards)]
@@ -349,7 +351,7 @@ def generate(prog, tag, out, shards, sha1, live):
         for bi, (lead, block) in enumerate(body):
             lines.append((lead, None))
             for i in block:
-                text, falls = emit_insn(i, goto, live)
+                text, falls = emit_insn(i, goto, live, hooks)
                 lines.append((None, f'  /* {i.pc:06X} */ {text}' + (f' SYNC(0x{i.next & 0xFFFF:04X});' if falls else '')))
             if falls:
                 mx = prog.successors(i)[0][1]
@@ -424,6 +426,7 @@ def main():
     ap.add_argument('rom')
     ap.add_argument('--hints')
     ap.add_argument('--live', help='instructions whose immediate is read from the ROM image at run time')
+    ap.add_argument('--hooks', dest='hook_file', help='instructions before which the host is asked, if it wants to be')
     ap.add_argument('--tag', default='usa')
     ap.add_argument('--out', type=Path)
     ap.add_argument('--shards', type=int, default=8)
@@ -441,7 +444,8 @@ def main():
         learn(prog, a.hints, a.learn)
     else:
         prog.discover(seeds_of(a.hints))
-        generate(prog, a.tag, a.out, a.shards, sha1, {pc for pc, _ in read_pairs(a.live)})
+        generate(prog, a.tag, a.out, a.shards, sha1, {pc for pc, _ in read_pairs(a.live)},
+                 {pc for pc, _ in read_pairs(a.hook_file)})
 
 
 if __name__ == '__main__':

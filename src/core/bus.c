@@ -1,6 +1,7 @@
 // System bus, DMA/HDMA, CPU-side registers and the scanline event scheduler.
 #include <string.h>
 #include "cpu_ops.h"
+#include "party.h"
 
 Snes g;
 const u8 *g_rom;
@@ -175,6 +176,7 @@ static void begin_line(void) {
     hdma_init();
   } else if (g.vpos == vblank_line()) {
     ppu_vblank_start();
+    if (g_party) party_vblank();
     g.nmi_flag = true;
     if (g.nmitimen & 0x80) g.nmi_pending = true;
     if (g.nmitimen & 1) g.autojoy_end = g.line_start + 4224;
@@ -187,6 +189,14 @@ static void begin_line(void) {
 
 static void process_events(void) {
   while (g.clk >= g.next_ev) {
+    // A party has no dropped frames: after the last line of the picture come lines of nothing
+    // until the game is done. Time goes on in them, the game may be waiting for the sound chip.
+    if (g_party && g.stage == ST_LINE_START && g.vpos + 1 == vblank_line() && party_hold()) {
+      g.line_start += line_length();
+      apu_sync();
+      schedule();
+      continue;
+    }
     if (!g.irq_done && irq_on_this_line() && g.next_ev == irq_time()) {
       g.irq_done = true;
       g.irq_flag = g.irq_line = true;
@@ -241,6 +251,7 @@ static u8 joy_serial(int p) {
 u8 snes_read(u32 a) {
   u32 bank = a >> 16 & 0xff, lo = a & 0xffff;
   if (bank & 0x40) return g_rom[((bank & 0x7f) << 15 | (lo & 0x7fff)) & g_rom_mask];
+  if (g_party && party_window(lo)) return party_read(lo);
   if (lo >= 0x2100 && lo < 0x2200) return bbus_read((u8)lo);
   if (lo >= 0x4300 && lo < 0x4380) {
     int c = lo >> 4 & 7;
@@ -281,6 +292,7 @@ u8 snes_read(u32 a) {
 void snes_write(u32 a, u8 v) {
   u32 bank = a >> 16 & 0xff, lo = a & 0xffff;
   if (bank & 0x40) return;
+  if (g_party && party_window(lo)) { party_write(lo, v); return; }
   if (lo >= 0x2100 && lo < 0x2200) { bbus_write((u8)lo, v); return; }
   if (lo >= 0x4300 && lo < 0x4380) {
     int c = lo >> 4 & 7;
@@ -352,6 +364,7 @@ void snes_reset(void) {
   g.irq_done = true;
   apu_reset();
   schedule();
+  party_restore(); // no party after a reset
 }
 
 void snes_run_frame(void) {
@@ -376,5 +389,6 @@ bool snes_state_load(const void *src, size_t size) {
   StateHeader h = header();
   if (size != snes_state_size() || memcmp(src, &h, sizeof h)) return false;
   memcpy(&g, (const u8 *)src + sizeof h, sizeof g);
+  party_restore();
   return true;
 }

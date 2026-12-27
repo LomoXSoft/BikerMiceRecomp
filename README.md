@@ -80,6 +80,9 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 - *Race view* in the settings, experimental: *From behind* shows the races from behind your bike, the track in 3D,
   built from the picture and the height map the game already has, under a sky for each kind of track. The race
   itself is the same; the lights and the night are not in this view, and it has rough spots. Off unless you choose it
+- *Party race* in the settings, experimental: three to six players in one race of the one-player game, on one
+  screen, each with a view of their own. The riders the computer would steer are steered by players. Players 3
+  and up need a controller each. Off unless you choose it
 - Picture styles: sharp pixels, smooth, rounded edges, or the glow and lines of a 90s television, flat or curved
 - Motion interpolation for displays of 75 Hz and more
 - Replacement music from your own files
@@ -99,7 +102,7 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 | Down, up | lean back or forward in a jump; menus |
 | Enter / Right Shift | pause / select |
 | F1, or hold L3 + R3 | settings menu; the game waits behind it, except online |
-| F5 / F7, 0-9 | save / load state, choose slot; the settings can give both a key and a controller button of your own. With two players only the settings menu saves and loads |
+| F5 / F7, 0-9 | save / load state, choose slot; the settings can give both a key and a controller button of your own. With two players or a party only the settings menu saves and loads |
 | Backspace / Tab | rewind / fast forward (hold) |
 | P, O | pause, advance one frame |
 | F2 / F3 / F4 | widescreen / sprite limit / motion interpolation |
@@ -164,6 +167,9 @@ To try it on one computer, start the program twice and join `127.0.0.1`.
 - `art/` holds the pictures of this project; `tools/art.py` turns them into C during the build.
 - `src/core/dsp.c` tracks which voices belong to the music, so that replaced songs can be left out of the mix.
 - `src/port/menu.c` draws the settings menu and `src/port/riff.c` computes its guitar.
+- `src/core/party.c` makes players of the riders the computer steers: the game's tables for two players are
+  moved to where six have room (`tools/party_sites.py` finds the instructions that use them), and every view is a
+  machine of its own that runs the same race with the same buttons.
 - `src/port/rumble.c` feels crashes and turbos by watching the riders in work RAM; it never writes to it.
 - `src/port/icon.c` runs the game during the build until its logo appears, and makes the program's icon and the
   picture behind the settings menu from it.
@@ -177,6 +183,8 @@ To try it on one computer, start the program twice and join `127.0.0.1`.
 
 - `lockstep_*` run the recompiled code and the interpreter side by side and compare the complete machine state:
   the attract mode, a single-player race and the menus.
+- `party_*` run a race with six players: the recompiled code against the interpreter, and the view of another
+  player against the first one's, which have to be the same race.
 - `netplay_*` play a two-player race between two processes over a simulated line (10 % loss, 15-22 ms each way) and
   compare the result with the same race played offline. By hand, in two terminals; both must print the same number:
 
@@ -192,7 +200,8 @@ mode and bought parts in the shop. The interpreter came to the same result in ev
 was felt on a real controller, and two players were tried with a keyboard and a controller. The lighting and the
 sea of 0.1.0 were checked in pictures taken from played races, and played by hand only in part. The view from
 behind of 0.1.1 is experimental: it was checked in pictures of all 27 tracks of the European game, with two
-players on one track only, and hardly played by hand. Not tested so far:
+players on one track only, and hardly played by hand. The party race was raced by scripts only, with three
+to six players to the finish and into the next round in both regions, and never with six people. Not tested so far:
 online play over the internet, and macOS.
 
 ## Roadmap

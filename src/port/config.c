@@ -32,6 +32,7 @@ static const Field k_fields[] = {
   F(rumble, T_BOOL, 0, 1, "controllers shake with crashes, hits, landings, turbos and rough ground"),
   F(player1_device, T_INT, 0, DEVICE_PAD + MAX_PADS - 1, "what player 1 plays with: 0 = a free controller and the keyboard, 1 = keyboard, 2 = first controller, 3 = second controller, ..."),
   F(player2_device, T_INT, 0, DEVICE_PAD + MAX_PADS - 1, "the same for player 2"),
+  F(party, T_INT, 0, 6, "3 to 6 = so many players in a race of the one-player game, each with a view and, from the third on, a controller; 0 = off"),
   F(rewind_seconds, T_INT, 0, 120, "0 = off; about 2.7 MB per second"),
   F(fast_forward, T_INT, 2, 16, "speed while fast forward is held"),
   F(net_address, T_STR, 0, 0, "host to join, as ADDRESS or ADDRESS:PORT"),

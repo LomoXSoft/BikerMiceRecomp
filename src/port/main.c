@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../core/party.h"
 #include "../core/widescreen.h"
 #include "config.h"
 #include "looks.h"
@@ -30,8 +31,9 @@ static SDL_Renderer *s_ren;
 static SDL_Texture *s_tex, *s_menu_tex, *s_big_tex, *s_glass_tex, *s_glow_tex; // the last three are made when a look needs them
 static SDL_AudioDeviceID s_audio;
 static SDL_GameController *s_pads[MAX_PADS]; // as they were plugged in
-static SDL_GameController *s_pad[2];         // the one of each player, if any
-static int s_layout[2];                      // the keys of each player: a layout of the keyboard, or -1
+static SDL_GameController *s_pad[PARTY_MAX]; // the one of each player, if any
+static int s_layout[PARTY_MAX];              // the keys of each player: a layout of the keyboard, or -1
+static int s_views;                          // a party is racing: so many views, each a machine of its own; else 0
 static char s_dir[1024], s_ini[1100];
 static const RomInfo *s_info;
 static u8 *s_rom;
@@ -63,6 +65,13 @@ static void apply_aspect(void) {
   sscanf(s_cfg.aspect, "%d:%d", &w, &h);
   int extra = 0;
   if (h > 0 && w * 3 > h * 4) extra = (int)lround((224.0 * w / h / pixel_aspect() - SCREEN_W) / 2);
+  if (s_views && s_ren) { // each view of a party as wide as its place in the window, where the format allows it
+    int ow, oh;
+    SDL_GetRendererOutputSize(s_ren, &ow, &oh);
+    double place = s_views == 3 ? ow / 1.5 / oh : (double)(ow / (s_views > 4 ? 3 : 2)) / (oh / 2.0); // see view_place
+    int fits = (int)floor((224.0 * place / pixel_aspect() - SCREEN_W) / 2);
+    extra = SDL_clamp(fits, 0, extra);
+  }
   wide_configure(s_rom, extra);
 }
 
@@ -174,6 +183,46 @@ static void draw_picture(const SDL_Rect *src, const SDL_Rect *dst) {
   SDL_RenderCopy(s_ren, s_tex, src, dst);
 }
 
+static const char *s_shot; // tests: a file for the picture of the window, and after how many of them
+static int s_shot_in;
+
+// "P" and the number of a player, in a corner of their view.
+static void draw_tag(int x, int y, int dot, int player) {
+  static const u16 k_glyph[7] = {075744, 026227, 071747, 071717, 055711, 074717, 074757}; // P, 1 to 6: five rows of three
+  SDL_SetRenderDrawColor(s_ren, 0, 0, 0, 255);
+  SDL_RenderFillRect(s_ren, &(SDL_Rect){x - dot, y - dot, 9 * dot, 7 * dot});
+  SDL_SetRenderDrawColor(s_ren, 255, 214, 64, 255);
+  for (int c = 0; c < 2; c++)
+    for (int j = 0; j < 5; j++)
+      for (int i = 0; i < 3; i++)
+        if (k_glyph[c ? player + 1 : 0] >> (14 - j * 3 - i) & 1) SDL_RenderFillRect(s_ren, &(SDL_Rect){x + (c * 4 + i) * dot, y + j * dot, dot, dot});
+}
+
+// Where the view of a player goes. Three: the first one large, the other two half its size
+// beside it. More: two rows, the first one full, the second in the middle below it.
+static SDL_Rect view_place(int k, int w, int h, int ow, int oh) {
+  int cols = s_views == 3 ? 3 : s_views > 4 ? 3 : 2; // of the small size
+  double dw = w * pixel_aspect(), scale = SDL_min(ow / cols / dw, oh / 2.0 / h);
+  if (s_cfg.integer_scale && scale > 1) scale = floor(scale);
+  int tw = (int)lround(dw * scale), th = (int)lround(h * scale), y = (oh - 2 * th) / 2;
+  if (s_views == 3) return k ? (SDL_Rect){(ow - 3 * tw) / 2 + 2 * tw, y + (k - 1) * th, tw, th} : (SDL_Rect){(ow - 3 * tw) / 2, y, 2 * tw, 2 * th};
+  int row = k / cols, in_row = row ? s_views - cols : cols;
+  return (SDL_Rect){(ow - in_row * tw) / 2 + k % cols * tw, y + row * th, tw, th};
+}
+
+static SDL_Texture *s_view_tex[PARTY_MAX]; // [0] is not used: the first view is the picture itself
+static void present_views(int w, int h, int ow, int oh) {
+  for (int k = 0; k < s_views; k++) {
+    SDL_Rect src = {0, 0, w, h}, dst = view_place(k, w, h, ow, oh);
+    int dot = SDL_max(1, dst.h / 90);
+    dst = (SDL_Rect){dst.x + 1, dst.y + 1, dst.w - 2, dst.h - 2}; // a line between them
+    SDL_Texture *t = k ? s_view_tex[k] : s_tex;
+    SDL_SetTextureScaleMode(t, s_cfg.smooth == LOOK_SHARP ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
+    SDL_RenderCopy(s_ren, t, &src, &dst);
+    draw_tag(dst.x + dst.w - 10 * dot, dst.y + dst.h - 8 * dot, dot, k);
+  }
+}
+
 static void present(void) {
   int w = SCREEN_W + 2 * g_opt.extra, h = ppu_height(), ow, oh;
   SDL_UpdateTexture(s_tex, NULL, g_fb, MAX_W * sizeof(u32));
@@ -185,8 +234,14 @@ static void present(void) {
   dst.y = (oh - dst.h) / 2;
   SDL_SetRenderDrawColor(s_ren, 0, 0, 0, 255);
   SDL_RenderClear(s_ren);
-  draw_picture(&src, &dst);
+  if (s_views) present_views(w, h, ow, oh);
+  else draw_picture(&src, &dst);
   present_menu(ow, oh);
+  if (s_shot && s_shot_in && !--s_shot_in) { // a test wants to see what the window shows
+    SDL_Surface *shot = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 32, SDL_PIXELFORMAT_ARGB8888);
+    if (shot && !SDL_RenderReadPixels(s_ren, NULL, SDL_PIXELFORMAT_ARGB8888, shot->pixels, shot->pitch)) SDL_SaveBMP(shot, s_shot);
+    SDL_FreeSurface(shot);
+  }
   SDL_RenderPresent(s_ren);
 }
 
@@ -234,8 +289,8 @@ static SDL_Scancode s_key[2][BTN_COUNT];
 enum { PAD_LT = SDL_CONTROLLER_BUTTON_MAX, PAD_RT, PAD_COUNT }; // the triggers count as buttons
 static int s_btn[BIND_COUNT];
 static SDL_Keycode s_do_key[BIND_COUNT]; // of what the program does itself
-static u16 s_ignore[2]; // held since the menu closed: not meant for the game
-static bool s_in_hand[2]; // the player last used the controller, not the keyboard
+static u16 s_ignore[PARTY_MAX]; // held since the menu closed: not meant for the game
+static bool s_in_hand[PARTY_MAX]; // the player last used the controller, not the keyboard
 
 static const char *pad_name(int b) {
   return b < PAD_LT ? SDL_GameControllerGetStringForButton((SDL_GameControllerButton)b)
@@ -264,11 +319,12 @@ static void bind_inputs(void) {
 
 // Who plays with what. A player who asks for a controller by its number has it alone. "Automatic"
 // is one that nobody asked for, and the keyboard as well. Player 2 has the second layout of the
-// keyboard while player 1 is on it too; the menu shows the same.
+// keyboard while player 1 is on it too; the menu shows the same. The further players of a party
+// each get a controller that is left, in the order they were plugged in.
 static void deal_devices(void) {
   const int want[2] = {s_cfg.player1_device, s_cfg.player2_device};
   bool taken[MAX_PADS] = {false};
-  s_pad[0] = s_pad[1] = NULL;
+  memset(s_pad, 0, sizeof s_pad);
   for (int p = 0; p < 2; p++) {
     int k = want[p] - DEVICE_PAD;
     if (k >= 0 && k < MAX_PADS && s_pads[k] && !taken[k]) { s_pad[p] = s_pads[k]; taken[k] = true; }
@@ -278,6 +334,11 @@ static void deal_devices(void) {
       if (s_pads[k] && !taken[k]) { s_pad[p] = s_pads[k]; taken[k] = true; }
   s_layout[0] = want[0] < DEVICE_PAD ? 0 : -1;
   s_layout[1] = want[1] >= DEVICE_PAD ? -1 : s_layout[0] == 0 ? 1 : 0;
+  for (int p = 2; p < PARTY_MAX; p++) {
+    s_layout[p] = -1;
+    for (int k = 0; !s_pad[p] && k < MAX_PADS; k++)
+      if (s_pads[k] && !taken[k]) { s_pad[p] = s_pads[k]; taken[k] = true; }
+  }
 }
 static const char *controller_name(int n) { return s_pads[n] ? SDL_GameControllerName(s_pads[n]) : NULL; }
 static void plays_with(int p, char *text, size_t size) {
@@ -298,7 +359,9 @@ static void pad_added(int index) {
   for (int k = 0; k < MAX_PADS; k++)
     if (!s_pads[k] && (s_pads[k] = SDL_GameControllerOpen(index))) {
       deal_devices();
-      int p = s_pad[0] == s_pads[k] ? 1 : s_pad[1] == s_pads[k] ? 2 : 0;
+      int p = PARTY_MAX;
+      while (p && s_pad[p - 1] != s_pads[k]) p--;
+      if (p > 2 && s_cfg.party < p) p = 0; // dealt, but nobody plays there
       if (p) notify("Player %d: %s", p, SDL_GameControllerName(s_pads[k]));
       else notify("Controller %d: %s", k + 1, SDL_GameControllerName(s_pads[k]));
       return;
@@ -385,6 +448,7 @@ static bool load_state(const char *slot) {
   size_t size = 0;
   void *buf = SDL_LoadFile(path, &size);
   bool ok = buf && snes_state_load(buf, size);
+  s_views = 0; // of the moment that was left: they are made anew
   rumble_forget();
   SDL_free(buf);
   return ok;
@@ -461,6 +525,7 @@ static bool rewind_step(void) {
   if (!s_ring_count) return false;
   s_ring_head = (s_ring_head + s_ring_len - 1) % s_ring_len;
   s_ring_count--;
+  s_views = 0;
   return snes_state_load(s_ring + s_ring_head * snes_state_size(), snes_state_size());
 }
 
@@ -595,15 +660,17 @@ static void apply(MenuId id) {
     case M_VSYNC: if (SDL_RenderSetVSync(s_ren, s_cfg.vsync)) notify("V-Sync changes at the next start."); break;
     case M_SPRITES: case M_OVERHAUL: case M_NIGHT: case M_BEHIND:
       g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
-      g_opt.new_art = g_opt.lights = s_cfg.overhaul;
-      g_opt.night = s_cfg.overhaul && s_cfg.night;
-      g_opt.chase = s_cfg.behind;
+      g_opt.new_art = s_cfg.overhaul;
+      g_opt.lights = s_cfg.overhaul && !s_views; // the lights and the view from behind go by the frame before, of one machine
+      g_opt.night = s_cfg.overhaul && s_cfg.night && !s_views;
+      g_opt.chase = s_cfg.behind && !s_views;
       if (menu_is_open() && !s_net) redraw();
       break;
     case M_VOLUME: play_riff(RIFF_PICK, s_cfg.volume); break; // to hear how loud it is
     case M_MUSIC: play_riff(RIFF_PICK, s_cfg.volume * s_cfg.music_volume / 100); break;
     case M_BIND: case M_DEFAULTS: bind_inputs(); break;
     case M_DEVICE: rumble_stop(); deal_devices(); break;
+    case M_PARTY: party_set(s_cfg.party); break;
     case M_SAVE: case M_LOAD: {
       char slot[4] = {(char)('0' + s_slot), 0};
       bool shown = menu_is_open();
@@ -646,8 +713,8 @@ static void apply(MenuId id) {
 // accident: that is left to the menu.
 static void shortcut(MenuId id) {
   enum { SECOND_PLAYER = 0x90 };
-  if (!g.wram[SECOND_PLAYER] && !g.wram[SECOND_PLAYER + 1]) { apply(id); return; }
-  snprintf(s_note, sizeof s_note, "Two players: use the options menu.");
+  if (!g.wram[SECOND_PLAYER] && !g.wram[SECOND_PLAYER + 1] && !s_views) { apply(id); return; }
+  snprintf(s_note, sizeof s_note, s_views ? "A party: use the options menu." : "Two players: use the options menu.");
   s_note_until = SDL_GetTicks() + 2000;
 }
 
@@ -655,7 +722,7 @@ static void shortcut(MenuId id) {
 static void closed_by(Uint32 pad, SDL_Scancode key) {
   config_save(&s_cfg, s_ini);
   if (s_audio && s_net_state != NET_RUNNING) SDL_ClearQueuedAudio(s_audio);
-  for (int p = 0; p < 2; p++)
+  for (int p = 0; p < PARTY_MAX; p++)
     for (int b = 0; b < BTN_COUNT; b++)
       if ((s_btn[b] >= 0 && pad >> s_btn[b] & 1) || (key && s_layout[p] >= 0 && s_key[s_layout[p]][b] == key)) s_ignore[p] |= 0x8000 >> b;
 }
@@ -741,16 +808,79 @@ static bool net_run_frame(void) {
     notify("%s", s_note);
   }
   if (s != NET_CONNECTING && s != NET_RUNNING) { net_ended(s); return false; }
+  party_set(0); // online there are two
   if (s != NET_RUNNING || !net_advance(read_player(0))) return false;
   push_audio(false);
   return true;
 }
 
+// ---- party ----------------------------------------------------------------------------
+// Three to six players in one race: the game runs once for each view, with the same buttons
+// (see src/core/party.c), and the pictures are shown side by side. The machine in g is the
+// first player's; it is the one that is heard, saved and rewound.
+static Snes s_machine[PARTY_MAX]; // those of the other views; [0] keeps the first while they run
+static int s_mended;
+
+static void show_view(int k) {
+  need_texture(&s_view_tex[k], MAX_W, MAX_H, SDL_TEXTUREACCESS_STREAMING);
+  SDL_UpdateTexture(s_view_tex[k], NULL, g_fb, MAX_W * sizeof(u32));
+}
+
+// After a frame of the first machine: the views begin with a race of the party and end with it.
+static void follow_party(void) {
+  int views = party_racing() ? g_party : 0;
+  if (views == s_views) {
+    for (int k = 1; k < views; k++)
+      if (party_race(&s_machine[k]) != party_race(&g)) { s_machine[k] = g; party_redraw(&s_machine[k]); s_mended++; } // it starts again from the first one's race
+    return;
+  }
+  bool change = !views != !s_views;
+  for (int k = s_views ? s_views : 1; k < views; k++) { s_machine[k] = g; party_redraw(&s_machine[k]); show_view(k); }
+  s_views = views;
+  if (change) { apply_aspect(); apply(M_OVERHAUL); }
+}
+
+static u16 s_test_pads[PARTY_MAX]; // tests: buttons held by players who are not there
+static int s_test_party = -1;      // and how many there are, whatever the settings say
+static u32 s_test_frame;
+static u64 s_test_ticks;           // spent on the frames of the game
+static int party_wish(void) { return s_test_party >= 0 ? s_test_party : s_cfg.party; }
+
 static void run_frame(bool mute) {
-  snes_set_input(0, read_player(0));
-  snes_set_input(1, read_player(1));
+  static s16 drop[MAX_FRAME_AUDIO][2];
+  u16 pad[PARTY_MAX];
+  party_set(party_wish());
+  for (int p = 0; p < PARTY_MAX; p++) {
+    pad[p] = p < 2 || g_party ? read_player(p) : 0;
+    if (s_test_pads[p] == 0xffff) { // speeding up, and now and then something else at random
+      static u32 seed[PARTY_MAX], held[PARTY_MAX];
+      if (!(s_test_frame % 16)) { seed[p] = seed[p] * 1664525u + 1013904223u + (u32)p; held[p] = seed[p] >> 16 & 0x03f0; }
+      pad[p] |= 0x8000 | held[p];
+    } else pad[p] |= s_test_pads[p];
+  }
+  u64 began = SDL_GetPerformanceCounter();
+  s_test_frame++;
+  snes_set_input(0, pad[0]);
+  snes_set_input(1, pad[1]);
+  if (s_views) {
+    s_machine[0] = g;
+    for (int k = 1; k < s_views; k++) {
+      g = s_machine[k];
+      for (int p = 2; p < PARTY_MAX; p++) party_pad(p, pad[p]);
+      party_follow(k);
+      snes_run_frame();
+      s_machine[k] = g;
+      show_view(k);
+    }
+    while (audio_read(drop[0], MAX_FRAME_AUDIO)) {} // only the first machine is heard
+    g = s_machine[0];
+  }
+  for (int p = 2; p < PARTY_MAX; p++) party_pad(p, pad[p]);
+  party_follow(0);
   snes_run_frame();
   push_audio(mute);
+  follow_party();
+  s_test_ticks += SDL_GetPerformanceCounter() - began;
 }
 
 static int fail(const char *msg) {
@@ -793,8 +923,15 @@ int main(int argc, char **argv) {
   const char *join = NULL;
   bool host = false;
   int test_frames = 0; // run this many frames and exit; used to smoke test the frontend
+  const char *test_state = NULL; // with it: a state to start from, players of a party, buttons they hold, a picture of the last frame
+  const char *test_aspect = NULL; // and a format of the window; the settings file is then left as it is
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--test-frames") && i + 1 < argc) test_frames = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--test-state") && i + 1 < argc) test_state = argv[++i];
+    else if (!strcmp(argv[i], "--test-party") && i + 1 < argc) s_test_party = atoi(argv[++i]);
+    else if (!strcmp(argv[i], "--test-pads") && i + 1 < argc) sscanf(argv[++i], "%hx,%hx,%hx,%hx,%hx,%hx", &s_test_pads[0], &s_test_pads[1], &s_test_pads[2], &s_test_pads[3], &s_test_pads[4], &s_test_pads[5]);
+    else if (!strcmp(argv[i], "--test-shot") && i + 1 < argc) s_shot = argv[++i];
+    else if (!strcmp(argv[i], "--test-aspect") && i + 1 < argc) test_aspect = argv[++i];
     else if (!strcmp(argv[i], "--host")) host = true;
     else if (!strcmp(argv[i], "--join") && i + 1 < argc) join = argv[++i];
     else rom_arg = argv[i];
@@ -809,6 +946,11 @@ int main(int argc, char **argv) {
   snprintf(s_ini, sizeof s_ini, "%sbikermice.ini", s_dir);
   config_defaults(&s_cfg);
   if (!config_load(&s_cfg, s_ini)) config_save(&s_cfg, s_ini);
+  if (test_frames && test_aspect) {
+    snprintf(s_cfg.aspect, sizeof s_cfg.aspect, "%s", test_aspect);
+    s_cfg.fullscreen = false;
+    s_cfg.window_scale = 4;
+  }
 
   u32 size = 0;
   s_info = find_rom(rom_arg, &size, err, sizeof err);
@@ -820,6 +962,16 @@ int main(int argc, char **argv) {
   }
   snes_init(s_rom, size, s_info->pal);
   exec_init(image);
+  party_configure(s_rom);
+  if (!test_frames) s_test_party = -1;
+  party_set(party_wish());
+  if (test_frames && test_state) {
+    size_t n = 0;
+    void *state = SDL_LoadFile(test_state, &n);
+    if (!state || !snes_state_load(state, n)) return fail("The state for the test could not be loaded.");
+    SDL_free(state);
+  }
+  s_shot_in = test_frames;
   apply_aspect();
   g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
   g_opt.new_art = g_opt.lights = s_cfg.overhaul;
@@ -918,7 +1070,7 @@ int main(int argc, char **argv) {
     int refresh = display >= 0 && !SDL_GetCurrentDisplayMode(display, &mode) ? mode.refresh_rate : 0;
     if (s_cfg.display_rate) refresh = s_cfg.display_rate;
     int speed = !s_net && keys[SDL_SCANCODE_TAB] ? s_cfg.fast_forward : 1;
-    g_opt.interpolate = s_cfg.interpolate && refresh > fps * 1.1;
+    g_opt.interpolate = s_cfg.interpolate && refresh > fps * 1.1 && !s_views;
 
     if ((paused && !step && !s_net) || (menu_is_open() && !s_net)) {
       rumble_stop();
@@ -959,11 +1111,14 @@ int main(int argc, char **argv) {
     present();
     if (test_frames && ++shown >= test_frames) s_quit = true;
   }
+  if (test_frames && s_test_party >= 0)
+    fprintf(stderr, "party of %d: %d views at the end, %d mended, %.2f ms a frame\n", g_party, s_views, s_mended,
+            1000.0 * s_test_ticks / SDL_GetPerformanceFrequency() / (s_test_frame ? s_test_frame : 1));
   if (s_net) net_finish();
   upnp_close(true); // the router gets its port back before we go
   if (s_cfg.auto_resume && !test_frames && !only_online) save_state("auto");
   rumble_stop();
-  config_save(&s_cfg, s_ini);
+  if (!test_frames || !test_aspect) config_save(&s_cfg, s_ini);
   SDL_Quit();
   return 0;
 }

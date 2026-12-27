@@ -1,6 +1,7 @@
 // Fallback interpreter: executes whatever the recompiler did not cover
 // (boot code in emulation mode, resumes in the middle of a block, unknown code).
 #include "cpu_ops.h"
+#include "party.h"
 
 void adc_decimal(u16 v, bool m) {
   int digits = m ? 2 : 4, c = g.fc, r = 0, a = m ? (g.a & 0xff) : g.a, top = digits * 4 - 1;
@@ -116,6 +117,7 @@ static void exec_one(void) {
 
 void interp_step(void) {
   if (g_coverage && !g.e) g_coverage[(u32)g.pb << 16 | g.pc] |= 1 << (g.fm << 1 | g.fx);
+  if (UNLIKELY(g_party | g_party_wish)) party_hook((u32)g.pb << 16 | g.pc);
   exec_one();
   g_interp_steps++;
   if ((g.clk >= g.next_ev) | g.int_poll) snes_sync(g.pc);

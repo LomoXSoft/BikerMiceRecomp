@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "../core/party.h"
 #include "../core/widescreen.h"
 #include "rom.h"
 
@@ -28,7 +29,7 @@ static u16 pad_at(const char *q, int frame) {
 int main(int argc, char **argv) {
   const char *rom_path = NULL, *cov = NULL, *shots = NULL, *script[2] = {"", ""}, *pcm = NULL, *wram = NULL;
   int frames = 600, every = 0, hash_every = 0;
-  int extra = 0;
+  int extra = 0, party = 0, follow = 0;
   double tween = -1;
   bool interp = false, stats = false;
   for (int i = 1; i < argc; i++) {
@@ -43,6 +44,8 @@ int main(int argc, char **argv) {
     else if (OPT("--pcm")) pcm = argv[++i];
     else if (OPT("--wram")) wram = argv[++i];
     else if (OPT("--extra")) extra = atoi(argv[++i]);
+    else if (OPT("--party")) party = atoi(argv[++i]);   // so many players in the races of the game for one
+    else if (OPT("--follow")) follow = atoi(argv[++i]); // whose view it is
     else if (!strcmp(argv[i], "--no-sprite-limit")) g_opt.no_sprite_limit = true;
     else if (!strcmp(argv[i], "--new-art")) g_opt.new_art = true;
     else if (!strcmp(argv[i], "--lights")) g_opt.lights = true;
@@ -65,10 +68,14 @@ int main(int argc, char **argv) {
   const RecompImage *image = interp ? NULL : rom_image(info);
   if (!interp && !image) { fprintf(stderr, "this build has no recompiled code for %s\n", info->name); return 1; }
   exec_init(image);
+  party_configure(rom);
+  party_set(party);
   FILE *au = pcm ? fopen(pcm, "wb") : NULL;
   char path[1024];
   for (int n = 0; n < frames; n++) {
     for (int p = 0; p < 2; p++) snes_set_input(p, pad_at(script[p], n));
+    for (int p = 2; p < PARTY_MAX; p++) party_pad(p, pad_at(script[0], n - 9 * p)); // the others do as the first, a little later
+    party_follow(follow);
     snes_run_frame();
     s16 buf[2048 * 2];
     for (int k; (k = audio_read(buf, 2048)) > 0;) if (au) fwrite(buf, 4, k, au);
@@ -76,7 +83,8 @@ int main(int argc, char **argv) {
       u32 h = hash(&g.a, 14, 2166136261u);
       h = hash(&g.clk, sizeof g.clk, h); h = hash(g.wram, sizeof g.wram, h); h = hash(g.vram, sizeof g.vram, h);
       h = hash(g.cgram, sizeof g.cgram, h); h = hash(g.oam, sizeof g.oam, h); h = hash(g.apu.ram, sizeof g.apu.ram, h);
-      printf("%d %08x\n", n + 1, hash(g_fb, sizeof g_fb, h));
+      if (party) printf("%d %08x %08x %d\n", n + 1, hash(g_fb, sizeof g_fb, h), party_race(&g), party_racing() ? g_party : 0);
+      else printf("%d %08x\n", n + 1, hash(g_fb, sizeof g_fb, h));
     }
     if (tween >= 0) ppu_interpolate(tween); // after hashing: must not influence the machine
     if (shots && every && n % every == every - 1) {

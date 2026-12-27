@@ -2,6 +2,24 @@
 
 Newest first. The version is in `VERSION`.
 
+## Unreleased
+- Party race, experimental: three to six players in one race, each with a view of their own. *Party race* in the
+  settings, page Game, says how many; it counts from the next race of the one-player game. The game puts six riders
+  on every track and has code for two players: in a party the riders the computer would steer are steered by
+  players instead, and the game runs once more for every view, with the same buttons, so each player sees their
+  own bike, rank, laps and items. Four players get a quarter of the window each, five and six get three views
+  above and the rest below, and with three the first player's view is the large one. The race goes on until
+  every player is through; who is through rides on by the game's hand, as in a game for two.
+- Players 1 and 2 play with what the settings give them. Every further player needs a controller, dealt in the
+  order they were plugged in; up to eight controllers are seen now, not four.
+- What a party does not have yet: the further players ride the machines the game deals them and with the parts the
+  first player bought; lap times, points and prize money after the race are the first player's; the sound is
+  that of the first view; vibration is for players 1 and 2; and the views are plain pictures, without the lighting,
+  the night, the view from behind, smooth motion and the television styles. It is not for online play, and a key
+  or button does not save or load a state in a party: the settings menu does.
+- New test `party_*`: a race with six players, the recompiled code against the interpreter, and the machine of
+  another player's view against the first one's.
+
 ## 0.1.2 - in the air, from behind
 - Race view from behind: Throttle in the air was drawn from the side or from the front, as the game has him,
   while everybody else showed their back. The game keeps his drawing in the air from behind apart from the

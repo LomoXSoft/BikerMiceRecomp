@@ -18,6 +18,11 @@
 #define RTL() do { IO(); IO(); u16 t_ = pull16() + 1; g.pb = pull8(); LEAVE(t_); } while (0)
 #define RTI() do { IO(); IO(); set_p(pull8()); u16 t_ = pull16(); g.pb = pull8(); LEAVE(t_); } while (0)
 
+// Before an instruction config/*.hooks lists: the party may look at the machine and change it.
+extern int g_party, g_party_wish;
+void party_hook(u32 pc);
+#define HOOK(pc) do { if (UNLIKELY(g_party | g_party_wish)) party_hook(pc); } while (0)
+
 // Operands listed in config/*.live are patched at run time by the enhancements.
 INLINE u8 live8(u32 a) { return g_rom[((a >> 16 & 0x7f) << 15 | (a & 0x7fff)) & g_rom_mask]; }
 INLINE u16 live16(u32 a) { return live8(a) | live8(a + 1) << 8; }

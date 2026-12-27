@@ -1,0 +1,129 @@
+#!/usr/bin/env python3
+"""Finds where the party mode (three to six players in one race) reaches into the game's code.
+
+The game keeps what belongs to a player, not to a rider, in small tables of two entries, one for
+each of its two players, indexed by the player's number times two. With more players the entries
+of the others have to live somewhere else: every instruction that indexes such a table gets its
+address read from the ROM image at run time (config/*.live), and src/core/party.c points it at a
+window with room for six. The same goes for what names the first player's rider: each view of a
+party follows another one.
+
+This writes the part of config/eur.live and config/usa.live that lists those instructions,
+config/*.hooks, and src/core/party_addr.h. It is run by hand when the lists below change:
+
+    party_sites.py EUR_ROM USA_ROM
+"""
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).parent))
+from recomp import Program, seeds_of  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+MARK = '# Party: tables of two players, moved to where six have room; whom the view follows.\n'
+
+# Tables of the two players in the work memory. Whatever indexes them indexes them by player.
+TABLES = [0x00C4, 0x1AD0, 0x1AD4, 0x1AD8, 0x1ADC, 0x1B38, 0x1B3C, 0x1B40, 0x1B46, 0x1B5A, 0x1BB8,
+          0x1BDC, 0x1BE0, 0x1BE4, 0x1BE8, 0x1BEC, 0x1BF2, 0x1BF6, 0x1BFA]
+# The buttons held and those just pressed. The same addresses, indexed by a rider, are fields of
+# that rider, so here the instructions are named one by one, as they are in the European game.
+PADS = {0x0028: [0x8092F0, 0x838412, 0x83842A, 0x838432], 0x0030: [0x838404, 0x838438]}
+CAMERA = 0x83C97F  # LDX #rider: whom the first view follows
+# The counters of the first player name their rider, or a field of that rider, outright; so does the
+# map, for the dot that stands out. In a view they are the followed rider's.
+RIDER = {0x8294E3: 0x17C4, 0x829507: 0x0700, 0x82952C: 0x0928, 0x829546: 0x0700, 0x829275: 0x0700}
+FIRST = {0x829511: 0x1ADC}  # and this is the first player's entry of a table, without an index
+VIEW = 0x180       # so many bytes of code after it work out the view: what they index is the followed player's
+# Where the game's own count of players, or the number of one, is in a register and party.c changes it.
+HOOKS = {
+    'SETUP': 0x8380C3,  # after LDY players: how many riders the start of a race sets up as players
+    'PARTS': 0x838188,  # Y is the player whose bought parts the rider gets
+    'BOUND': 0x83848A,  # after LDA players: how many riders the loop of the players takes
+    'ALONE': 0x838495,  # BNE past the loop of the computer's riders: taken when no rider is left for it
+    'SOUND': 0x839D22,  # A is players * 2 + player: which of a sound's versions is played
+    'SPIN': 0x83C285,   # A is player * 5 + step: a row of numbers for each of the two players
+    'OVER': 0x80BFFE,   # BMI to the end of the race: taken when the first player has finished, or both of two
+}
+
+def code_of(path, hints):
+    rom = Path(path).read_bytes()
+    rom = rom[512:] if len(rom) % 0x8000 == 512 else rom
+    prog = Program(rom)
+    prog.discover(seeds_of(hints))
+    return rom, {i.pc: i for i in prog.insns.values()}
+
+
+def offset(pc):
+    return (pc >> 16 & 0x7F) << 15 | pc & 0x7FFF
+
+
+def across(eur, usa, pc):
+    """The same instruction in the USA game, a little before or after, by what surrounds it."""
+    o, best = offset(pc), []
+    for d in range(-0x400, 0x401):
+        if usa[o + d] == eur[o]:
+            best.append((sum(eur[o + k] == usa[o + d + k] for k in range(-24, 28)), d))
+    best.sort(reverse=True)
+    if not best or best[0][0] < 28 or (len(best) > 1 and best[1][0] > best[0][0] - 8):
+        return 0
+    return pc + best[0][1]
+
+
+def main():
+    eur, eur_code = code_of(sys.argv[1], ROOT / 'config/eur.hints')
+    usa, usa_code = code_of(sys.argv[2], ROOT / 'config/usa.hints')
+    rows = sorted(PADS) + TABLES
+    camera = (CAMERA, across(eur, usa, CAMERA))
+    riders = [(pc, across(eur, usa, pc)) for pc in [CAMERA] + sorted(RIDER)]
+    assert all(all(v) for v in riders), 'a place of the European game was not found in the USA game'
+    hooks = {name: (pc, across(eur, usa, pc)) for name, pc in HOOKS.items()}
+    assert all(camera) and all(all(v) for v in hooks.values()), 'a place of the European game was not found in the USA game'
+    text = ['// Made by tools/party_sites.py: where the party mode reaches into the code of each game.\n',
+            'static const u16 k_table[] = {%s};\n' % ', '.join(f'0x{t:04X}' for t in rows),
+            'typedef struct { u32 pc; u8 row, view; } Site;\n']
+    for g, (tag, rom, code) in enumerate((('eur', eur, eur_code), ('usa', usa, usa_code))):
+        sites = {}
+        for pc, i in code.items():
+            if i.size == 3 and i.name.split('_')[-1] in ('abx', 'aby'):
+                for t in TABLES:
+                    if t <= i.arg < t + 4:
+                        sites[pc] = (rows.index(t), camera[g] < pc < camera[g] + VIEW)
+        for t, pcs in PADS.items():
+            for pc in pcs:
+                at = across(eur, usa, pc) if g else pc
+                assert at in code and code[at].arg == t, f'{pc:06X}: not found in the {tag} game'
+                sites[at] = (rows.index(t), False)
+        for pc, t in FIRST.items():
+            at = across(eur, usa, pc) if g else pc
+            assert at in code and code[at].arg == t, f'{pc:06X}: not found in the {tag} game'
+            sites[at] = (rows.index(t), True)
+        for pc, arg in RIDER.items():
+            at = dict(riders)[pc] if g else pc
+            assert at in code and code[at].arg == arg, f'{pc:06X}: not found in the {tag} game'
+        live = Path(ROOT / f'config/{tag}.live')
+        kept = live.read_text().split(MARK)[0].rstrip('\n') + '\n'
+        live.write_text(kept + MARK + ''.join(f'{pc:06x}\n' for pc in sorted(set(sites) | {v[g] for v in riders})), newline='\n')
+        Path(ROOT / f'config/{tag}.hooks').write_text(
+            '# Party: where src/core/party.c changes a count or a number of players the game has in a register.\n'
+            + ''.join(f'{v[g]:06x}\n' for v in hooks.values()), newline='\n')
+        text.append(f'static const Site k_sites_{tag}[] = {{\n')
+        line = []
+        for pc in sorted(sites):
+            line.append(f'{{0x{pc:06X}, {sites[pc][0]}, {int(sites[pc][1])}}},')
+            if len(line) == 6:
+                text.append('  ' + ' '.join(line) + '\n')
+                line = []
+        text.append(('  ' + ' '.join(line) + '\n' if line else '') + '};\n')
+        print(tag, len(sites), 'instructions,', sum(v for _, v in sites.values()), 'of the view')
+    text.append('// What names a rider: the view first, then the counters and the map. USA, Europe.\n')
+    text.append('enum { RIDER_SITES = %d };\n' % len(riders))
+    text.append('static const u32 k_rider[2][RIDER_SITES] = {{%s}, {%s}};\n' % tuple(
+        ', '.join(f'0x{v[g]:06X}' for v in riders) for g in (1, 0)))
+    text.append('enum { %s, HOOKS };\n' % ', '.join(hooks))
+    text.append('static const u32 k_hook[2][HOOKS] = {{%s}, {%s}};\n' % tuple(
+        ', '.join(f'0x{v[g]:06X}' for v in hooks.values()) for g in (1, 0)))
+    Path(ROOT / 'src/core/party_addr.h').write_text(''.join(text), newline='\n')
+
+
+if __name__ == '__main__':
+    main()
