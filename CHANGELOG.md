@@ -2,6 +2,12 @@
 
 Newest first. The version is in `VERSION`.
 
+## Not released yet
+- Race view from behind: Throttle in the air was drawn from the side or from the front, as the game has him,
+  while everybody else showed their back. The game keeps his drawing in the air from behind apart from the
+  rest of his drawings, and the view did not look for it there. A few more of every rider were in the same
+  place, falling, cheering, caught by a whirlwind: those are found now too, and drawn as the game has them.
+
 ## 0.1.1 - the races from behind, experimental
 - Race view, experimental: *From behind* in the settings, page Picture, or F9 in a race. The races are seen from
   behind your bike, with the track in 3D. Nothing is added to the game for it: the ground is the track's own

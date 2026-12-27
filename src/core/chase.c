@@ -2207,6 +2207,9 @@ static float s_back; // this picture lies so far back towards the previous frame
 //                      eight more each: leaning left, right, reared half and full, in the
 //                      air, and a second drawing of some. The other seven are mirrored.
 //   the three others   rows of those nine ways, the one seen from the front first.
+//                      Three, five and one of them: what comes after in a list is no way it looks
+//                      but a thing that happens to it (it falls, it cheers, a whirlwind has it),
+//                      and that is drawn as the game has it.
 // The pixels are in the ROM. Bank $81 has a line for each drawing: its name, where its
 // pixels are, a byte. They are rows of tiles, each with its length in front, bit 15 on the
 // last: a sheet of 16 tiles a row that the pieces are cut from. A tile that the sheet does
@@ -2214,6 +2217,7 @@ static float s_back; // this picture lies so far back towards the previous frame
 enum { MACHINES = 6, LISTS = 128, WAYS = 16, FROM_BEHIND = 14, FROM_FRONT = 6, NINE = 9, EACH = 8, LEANS = 4, OTHER_WAY = 2 };
 enum { FIRST_LIST = 0x4000, LAST_LIST = 0x5800, PIECES = 12, DX = 0x1800, DY = 0x3000, TILE = 0x4800, SHEET_ROWS = 8 };
 static const u16 k_machine[MACHINES + 1] = {0x4000, 0x448c, 0x492e, 0x4d76, 0x4e80, 0x5034, LAST_LIST};
+static const u8 k_rows[MACHINES] = {0, 0, 0, 3, 5, 1}; // of the others: so many rows of nine ways
 static u16 s_list[MACHINES][LISTS];
 static int s_lists[MACHINES];
 static u32 s_pixels[LAST_LIST - FIRST_LIST]; // where in the ROM the pixels of a drawing are, 0: nowhere
@@ -2226,7 +2230,7 @@ static void find_pixels(void) {
   for (u32 i = 0x8000; i < 0xfffa; i++) {
     const u8 *p = g_rom + i;
     int name = p[0] | p[1] << 8, at = p[2] | p[3] << 8, bank = p[4];
-    if (name < FIRST_LIST || name >= LAST_LIST || at < 0x8000 || bank < 0x98 || bank > 0x9f) continue;
+    if (name < FIRST_LIST || name >= LAST_LIST || at < 0x8000 || bank < 0x95 || bank > 0x9f) continue; // $95 to $97 hold a few: a mouse in the air from behind is one
     u32 o = ((u32)(bank & 0x7f) << 15 | (at & 0x7fff)) & g_rom_mask;
     int length = (g_rom[o] | g_rom[(o + 1) & g_rom_mask] << 8) & 0x7fff;
     if (!length || length % 32 || length > 0x200) continue;
@@ -2260,7 +2264,7 @@ static u16 turned(u16 pose, bool *mirrored, int by) {
   if (mice && i < WAYS) kind = -1, way = (FROM_BEHIND + i) & (WAYS - 1);
   else if (mice) kind = (i - WAYS) % EACH, way = (FROM_BEHIND + (i - WAYS) / EACH) & (WAYS - 1);
   else kind = i / NINE, way = (FROM_FRONT - i % NINE) & (WAYS - 1);
-  if (mice && i >= WAYS + NINE * EACH) return pose;
+  if (mice ? i >= WAYS + NINE * EACH : i >= k_rows[m] * NINE) return pose;
   if (*mirrored) { // what it shows is the other side of what the drawing is
     way = (FROM_BEHIND - 2 - way) & (WAYS - 1);
     if (mice && kind >= 0 && kind < LEANS) kind ^= OTHER_WAY;
