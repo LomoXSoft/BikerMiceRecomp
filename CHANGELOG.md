@@ -2,7 +2,7 @@
 
 Newest first. The version is in `VERSION`.
 
-## Not released yet
+## 0.1.2 - in the air, from behind
 - Race view from behind: Throttle in the air was drawn from the side or from the front, as the game has him,
   while everybody else showed their back. The game keeps his drawing in the air from behind apart from the
   rest of his drawings, and the view did not look for it there. A few more of every rider were in the same
