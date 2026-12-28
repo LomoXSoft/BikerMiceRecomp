@@ -2,7 +2,7 @@
 
 Newest first. The version is in `VERSION`.
 
-## 0.2.0 - three to six on one screen
+## 0.2.0 - up to 6 players local
 - A championship for three to six players, experimental. "2 PLAYERS" on the title screen is "MULTIPLAYER" now and
   opens a list of 2 to 6 players. Two play the game as it always was. Three or more get what two have:
   - Everybody chooses a rider at the same time, with a hand of their own on the screen; the fastest one gets the
