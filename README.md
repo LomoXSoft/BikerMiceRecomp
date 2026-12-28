@@ -18,7 +18,7 @@ code derived from the ROM.
 
 Windows 10 or 11 (64-bit), about 2 GB of free space and your own dump (`.sfc`, `.smc`, or a `.zip` with one inside).
 
-- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.1.2-Windows-x64.zip` from the
+- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.2.0-Windows-x64.zip` from the
   [releases](https://github.com/LomoXSoft/BikerMiceRecomp/releases), asks for your dump and builds the game. Picture and
   sound settings are on the game's page. Saves and settings stay in the launcher's data folder for the game.
 - **Without it:** unpack the same ZIP into a folder of your own and double-click `install.bat`. Then play
@@ -204,10 +204,11 @@ mode and bought parts in the shop. The interpreter came to the same result in ev
 was felt on a real controller, and two players were tried with a keyboard and a controller. The lighting and the
 sea of 0.1.0 were checked in pictures taken from played races, and played by hand only in part. The view from
 behind of 0.1.1 is experimental: it was checked in pictures of all 27 tracks of the European game, with two
-players on one track only, and hardly played by hand. The championship for three to six
-was played by scripts only, with three, five and six players over a few races in both regions; the end of a round,
-nobody going through and the ending were reached by changing the game's memory. It was never played with six people. Not tested so far:
-online play over the internet, and macOS.
+players on one track only, and hardly played by hand. The championship for three to six of 0.2.0 is experimental
+too: scripts played it with three, five and six players over a few races in both regions, and it was tried by hand.
+The end of a round, nobody going through and the ending were reached by changing the game's memory. A whole
+championship with that many people was not played. Not tested so far: online play over the internet, macOS, and the
+views of a party on Linux.
 
 ## Roadmap
 
