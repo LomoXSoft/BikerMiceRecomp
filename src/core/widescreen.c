@@ -42,6 +42,7 @@ static const u16 k_clip_tests[2][4] = {{0x9e87, 0x9eff, 0x9f5b, 0x9fd3}, {0x9fa9
 // Player select: a rider who leaves gets this many frames to drive, up to $c000, which ends
 // just outside the original picture. The screen itself goes by a counter of its own.
 static const u16 k_leave[2][2] = {{0xd1f5, 0xd2f3}, {0xd31b, 0xd429}}; // bank $80
+int wide_leave(void) { return 0xbfd7 - (g_opt.extra + 7) / 8; } // they move about 8 columns a frame
 
 void wide_configure(u8 *rom, int extra) {
   static const u16 k_left[4] = {0xfff0, 0xffe0, 0xfff0, 0xffe0};
@@ -56,7 +57,7 @@ void wide_configure(u8 *rom, int extra) {
   for (int i = 0; i < 2; i++) {
     u8 *p = rom + (k_leave[g_pal][i] & 0x7fff); // LDA #start
     if (p[0] != 0xa9) continue;
-    u16 start = 0xbfd7 - (g_opt.extra + 7) / 8; // they move about 8 columns a frame
+    u16 start = (u16)wide_leave();
     p[1] = (u8)start; p[2] = start >> 8;
   }
 }

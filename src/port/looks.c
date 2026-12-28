@@ -73,8 +73,9 @@ static void twice(const void *arg, int from, int to) {
   }
 }
 
-void look_round(u32 *out, int out_pitch, const u32 *in, int in_pitch, int w, int h) {
+void look_round(int scale, u32 *out, int out_pitch, const u32 *in, int in_pitch, int w, int h) {
   static u32 half[MAX_H * 2][MAX_W * 2];
+  if (scale == 2) { divide(twice, &(Picture){out, out_pitch, in, in_pitch, w, h}, h); return; }
   twice(&(Picture){half[0], MAX_W * 2, in, in_pitch, w, h}, 0, h);
   divide(twice, &(Picture){out, out_pitch, half[0], MAX_W * 2, w * 2, h * 2}, h * 2);
 }
@@ -88,7 +89,8 @@ static double beam(bool strong, double distance, double brightness) {
 
 // For every row of the display: two lines of the picture, and the light of each for dark and
 // bright colours, in 1/128.
-static struct { int line; u16 dark[2], more[2]; } s_rows[MAX_ROWS];
+typedef struct { int line; u16 dark[2], more[2]; } Row;
+static Row s_tables[2][MAX_ROWS], *s_rows; // two, for pictures of two heights that take turns
 
 static void tv_rows(const void *arg, int from, int to) {
   const Picture *p = arg;
@@ -108,13 +110,18 @@ static void tv_rows(const void *arg, int from, int to) {
 }
 
 void look_tv(bool strong, u32 *out, int out_pitch, int rows, const u32 *in, int in_pitch, int w, int h) {
-  static int s_for_rows, s_for_h;
-  static bool s_for_strong;
+  static struct { int rows, h; bool strong; } of[2];
+  static int last;
   if (rows > MAX_ROWS) rows = MAX_ROWS;
-  if (rows != s_for_rows || h != s_for_h || strong != s_for_strong) {
-    s_for_strong = strong;
-    s_for_rows = rows;
-    s_for_h = h;
+  #define FITS(i) (of[i].rows == rows && of[i].h == h && of[i].strong == strong)
+  bool known = FITS(last) || FITS(!last);
+  if (!FITS(last)) last = !last;
+  #undef FITS
+  s_rows = s_tables[last];
+  if (!known) {
+    of[last].rows = rows;
+    of[last].h = h;
+    of[last].strong = strong;
     for (int y = 0; y < rows; y++) {
       s_rows[y].line = (int)floor((y + 0.5) * h / rows - 0.5);
       for (int k = 0; k < 2; k++) {

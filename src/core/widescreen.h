@@ -2,6 +2,7 @@
 #include "snes.h"
 
 void wide_configure(u8 *rom, int extra); // columns per side; call after snes_init(), any time
+int wide_leave(void);                     // player select: what a rider who was chosen counts from while they drive away
 void wide_begin_frame(void);             // finds out which screen this frame shows
 bool wide_active(void);                  // margins may be drawn; otherwise they stay black
 

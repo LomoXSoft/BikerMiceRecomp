@@ -21,7 +21,6 @@ void party_forget(void);          // g is another moment now: the other machines
 PartyLayout party_layout(void);   // what the last frame left to show:
 int party_pictures(void);         // so many pictures: one, a view for each player of a race, or a screen for each two players
 bool party_waits(int k);          // the two of screen k are done and wait for the others
-int party_panel(int k);           // the rider choice: whose choice the upper (0) or lower (1) panel shows, or -1
 int party_mended(void);           // tests: views that had strayed from the race of the first
 
 // Called by the machine.

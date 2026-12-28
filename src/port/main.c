@@ -28,7 +28,8 @@ enum { OUT_RATE = 48000, REWIND_STEP = 6, MAX_FRAME_AUDIO = 2048 };
 static Config s_cfg;
 static SDL_Window *s_win;
 static SDL_Renderer *s_ren;
-static SDL_Texture *s_tex, *s_menu_tex, *s_big_tex, *s_glass_tex, *s_glow_tex; // the last three are made when a look needs them
+static SDL_Texture *s_tex, *s_menu_tex;
+static SDL_Texture *s_big_tex[2], *s_glass_tex[2], *s_glow_tex; // made when a look needs them; two, for views of two sizes
 static SDL_AudioDeviceID s_audio;
 static SDL_GameController *s_pads[MAX_PADS]; // as they were plugged in
 static SDL_GameController *s_pad[PARTY_MAX]; // the one of each player, if any
@@ -125,63 +126,66 @@ static void copy_curved(SDL_Texture *t, const SDL_Rect *src, const SDL_Rect *dst
   SDL_RenderGeometry(s_ren, t, v, SDL_arraysize(v), order, SDL_arraysize(order));
 }
 
-static void draw_picture(const SDL_Rect *src, const SDL_Rect *dst) {
+// A picture of the game, which is in px0 and in the texture t, in the chosen look. small: a view beside a larger one.
+static void draw_picture(SDL_Texture *t, const u32 *px0, bool small, const SDL_Rect *src, const SDL_Rect *dst) {
+  SDL_Texture **big_tex = &s_big_tex[small], **glass_tex = &s_glass_tex[small];
   int look = s_cfg.smooth, pitch;
   if (look >= LOOK_TV && dst->h < 2 * src->h) look = LOOK_SMOOTH; // no room for lines
-  SDL_SetTextureScaleMode(s_tex, look == LOOK_SHARP ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
+  SDL_SetTextureScaleMode(t, look == LOOK_SHARP ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
   void *px;
   if (look == LOOK_ROUND) {
-    need_texture(&s_big_tex, MAX_W * ROUND_SCALE, MAX_H * ROUND_SCALE, SDL_TEXTUREACCESS_STREAMING);
-    SDL_Rect big = {0, 0, src->w * ROUND_SCALE, src->h * ROUND_SCALE};
-    if (s_big_tex && !SDL_LockTexture(s_big_tex, &big, &px, &pitch)) {
-      look_round(px, pitch / 4, g_fb[0], MAX_W, src->w, src->h);
-      SDL_UnlockTexture(s_big_tex);
-      SDL_SetTextureScaleMode(s_big_tex, SDL_ScaleModeLinear);
-      SDL_RenderCopy(s_ren, s_big_tex, &big, dst);
+    need_texture(big_tex, MAX_W * ROUND_SCALE, MAX_H * ROUND_SCALE, SDL_TEXTUREACCESS_STREAMING);
+    const int scale = 2 * dst->h > 5 * src->h ? ROUND_SCALE : 2; // more than a small view can show takes too long for six
+    SDL_Rect big = {0, 0, src->w * scale, src->h * scale};
+    if (*big_tex && !SDL_LockTexture(*big_tex, &big, &px, &pitch)) {
+      look_round(scale, px, pitch / 4, px0, MAX_W, src->w, src->h);
+      SDL_UnlockTexture(*big_tex);
+      SDL_SetTextureScaleMode(*big_tex, SDL_ScaleModeLinear);
+      SDL_RenderCopy(s_ren, *big_tex, &big, dst);
       return;
     }
   }
   if (look >= LOOK_TV) {
-    static bool glass_curved;
+    static bool bent[2];
     const bool curved = look == LOOK_CURVED;
-    need_texture(&s_big_tex, MAX_W, dst->h, SDL_TEXTUREACCESS_STREAMING);
-    bool new_glass = need_texture(&s_glass_tex, dst->w, dst->h, SDL_TEXTUREACCESS_STREAMING) || glass_curved != curved;
-    if (new_glass && s_glass_tex && !SDL_LockTexture(s_glass_tex, NULL, &px, &pitch)) {
-      glass_curved = curved;
+    need_texture(big_tex, MAX_W, dst->h, SDL_TEXTUREACCESS_STREAMING);
+    bool new_glass = need_texture(glass_tex, dst->w, dst->h, SDL_TEXTUREACCESS_STREAMING) || bent[small] != curved;
+    if (new_glass && *glass_tex && !SDL_LockTexture(*glass_tex, NULL, &px, &pitch)) {
+      bent[small] = curved;
       look_tv_glass(curved, px, pitch / 4, dst->w, dst->h);
-      SDL_UnlockTexture(s_glass_tex);
-      SDL_SetTextureBlendMode(s_glass_tex, SDL_BLENDMODE_MOD);
+      SDL_UnlockTexture(*glass_tex);
+      SDL_SetTextureBlendMode(*glass_tex, SDL_BLENDMODE_MOD);
     }
     SDL_Rect part = {0, 0, src->w, dst->h};
-    if (s_big_tex && s_glass_tex && !SDL_LockTexture(s_big_tex, &part, &px, &pitch)) {
-      look_tv(curved, px, pitch / 4, dst->h, g_fb[0], MAX_W, src->w, src->h);
-      SDL_UnlockTexture(s_big_tex);
-      SDL_SetTextureScaleMode(s_big_tex, SDL_ScaleModeLinear);
-      SDL_SetTextureBlendMode(s_tex, SDL_BLENDMODE_ADD); // the glow, between the lines too
+    if (*big_tex && *glass_tex && !SDL_LockTexture(*big_tex, &part, &px, &pitch)) {
+      look_tv(curved, px, pitch / 4, dst->h, px0, MAX_W, src->w, src->h);
+      SDL_UnlockTexture(*big_tex);
+      SDL_SetTextureScaleMode(*big_tex, SDL_ScaleModeLinear);
+      SDL_SetTextureBlendMode(t, SDL_BLENDMODE_ADD); // the glow, between the lines too
       if (curved) {
-        copy_curved(s_big_tex, &part, dst, 255);
-        copy_curved(s_tex, src, dst, 24);
+        copy_curved(*big_tex, &part, dst, 255);
+        copy_curved(t, src, dst, 24);
         need_texture(&s_glow_tex, MAX_W / GLOW_SCALE, MAX_H / GLOW_SCALE + 1, SDL_TEXTUREACCESS_STREAMING);
         SDL_Rect glow = {0, 0, src->w / GLOW_SCALE, src->h / GLOW_SCALE};
         if (s_glow_tex && !SDL_LockTexture(s_glow_tex, &glow, &px, &pitch)) {
-          look_glow(px, pitch / 4, g_fb[0], MAX_W, src->w, src->h);
+          look_glow(px, pitch / 4, px0, MAX_W, src->w, src->h);
           SDL_UnlockTexture(s_glow_tex);
           SDL_SetTextureScaleMode(s_glow_tex, SDL_ScaleModeLinear);
           SDL_SetTextureBlendMode(s_glow_tex, SDL_BLENDMODE_ADD);
           copy_curved(s_glow_tex, &glow, dst, 125);
         }
       } else {
-        SDL_RenderCopy(s_ren, s_big_tex, &part, dst);
-        SDL_SetTextureColorMod(s_tex, 36, 36, 36);
-        SDL_RenderCopy(s_ren, s_tex, src, dst);
-        SDL_SetTextureColorMod(s_tex, 255, 255, 255);
+        SDL_RenderCopy(s_ren, *big_tex, &part, dst);
+        SDL_SetTextureColorMod(t, 36, 36, 36);
+        SDL_RenderCopy(s_ren, t, src, dst);
+        SDL_SetTextureColorMod(t, 255, 255, 255);
       }
-      SDL_SetTextureBlendMode(s_tex, SDL_BLENDMODE_NONE);
-      SDL_RenderCopy(s_ren, s_glass_tex, NULL, dst);
+      SDL_SetTextureBlendMode(t, SDL_BLENDMODE_NONE);
+      SDL_RenderCopy(s_ren, *glass_tex, NULL, dst);
       return;
     }
   }
-  SDL_RenderCopy(s_ren, s_tex, src, dst);
+  SDL_RenderCopy(s_ren, t, src, dst);
 }
 
 static const char *s_shot; // tests: a file for the picture of the window, and after how many of them
@@ -221,17 +225,15 @@ static SDL_Rect view_place(int k, int w, int h, int ow, int oh) {
 }
 
 static SDL_Texture *s_view_tex[PARTY_MAX]; // [0] is not used: the first view is the picture itself
+static u32 s_view_px[PARTY_MAX][MAX_H][MAX_W];
 static void present_views(int w, int h, int ow, int oh) {
   for (int k = 0; k < s_views; k++) {
     SDL_Rect src = {0, 0, w, h}, dst = view_place(k, w, h, ow, oh);
     int dot = SDL_max(1, dst.h / 90);
     dst = (SDL_Rect){dst.x + 1, dst.y + 1, dst.w - 2, dst.h - 2}; // a line between them
-    SDL_Texture *t = k ? s_view_tex[k] : s_tex;
-    SDL_SetTextureScaleMode(t, s_cfg.smooth == LOOK_SHARP ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
-    SDL_RenderCopy(s_ren, t, &src, &dst);
+    draw_picture(k ? s_view_tex[k] : s_tex, k ? s_view_px[k][0] : g_fb[0], s_views == 3 && k, &src, &dst);
     if (s_layout_now == PARTY_VIEWS) draw_tag(dst.x + dst.w - 10 * dot, dst.y + dst.h - 8 * dot, dot, k);
     else if (party_waits(k)) draw_word(dst.x + dst.w / 2 - 19 * dot, dst.y + dst.h / 2 - 5 * dot, 2 * dot, "READY");
-    else for (int p = k * 2; p < k * 2 + 2 && p < g_party; p++) draw_tag(dst.x + dst.w - 10 * dot, dst.y + (p & 1 ? dst.h - 8 * dot : 3 * dot), dot, p);
   }
 }
 
@@ -247,9 +249,7 @@ static void present(void) {
   SDL_SetRenderDrawColor(s_ren, 0, 0, 0, 255);
   SDL_RenderClear(s_ren);
   if (s_views) present_views(w, h, ow, oh);
-  else draw_picture(&src, &dst);
-  for (int k = 0, dot = SDL_max(1, dst.h / 90); k < 2 && !s_views; k++) // the rider choice has two panels for all: whose are they now
-    if (party_panel(k) >= 0) draw_tag(k ? dst.x + dst.w - 10 * dot : dst.x + 3 * dot, dst.y + (k ? dst.h - 8 * dot : 3 * dot), dot, party_panel(k));
+  else draw_picture(s_tex, g_fb[0], false, &src, &dst);
   present_menu(ow, oh);
   if (s_shot && s_shot_in && !--s_shot_in) { // a test wants to see what the window shows
     SDL_Surface *shot = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -833,6 +833,7 @@ static bool net_run_frame(void) {
 static void show_view(int k) {
   need_texture(&s_view_tex[k], MAX_W, MAX_H, SDL_TEXTUREACCESS_STREAMING);
   SDL_UpdateTexture(s_view_tex[k], NULL, g_fb, MAX_W * sizeof(u32));
+  memcpy(s_view_px[k], g_fb, sizeof g_fb);
 }
 
 static bool has_device(int p) { return s_pad[p] || s_layout[p] >= 0; }

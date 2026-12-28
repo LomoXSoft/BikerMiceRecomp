@@ -36,6 +36,7 @@
 // to, and the random number is set afresh for each frame from where the riders are.
 #include <string.h>
 #include "party.h"
+#include "widescreen.h"
 #include "party_addr.h"
 
 enum {
@@ -301,7 +302,7 @@ static bool choose(void) {
       if (pressed & 0x9000) {
         g.wram[TAKEN + p] = (u8)(at + 1);
         g.wram[CALLS + p] = 1;
-        set16(RIDERS + at * RIDER + HAND_HELD, PICKING);
+        set16(RIDERS + at * RIDER + HAND_HELD, wide_leave());
         for (int q = 0; q < g_party; q++) // the others have to look for another one
           if (!g.wram[TAKEN + q] && g.wram[AT + q] == at) {
             g.wram[AT + q] = (u8)next_free(at, 1);
@@ -481,7 +482,6 @@ bool party_racing(void) {
          ((step >= RACING && step <= LAST_RACING) || (step == RESULTS && ram16(SUB) <= (g_pal ? 4 : 5)));
 }
 
-int party_panel(int k) { return g_party && ram16(SCREEN) == 5 && g.wram[CHOOSING] ? g.wram[SHOWS + k] - 1 : -1; }
 
 void party_follow(int rider) {
   rider = g_party && rider > 0 && rider < g_party ? rider : 0;

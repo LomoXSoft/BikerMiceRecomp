@@ -6,7 +6,7 @@ Newest first. The version is in `VERSION`.
 - A championship for three to six players, experimental. "2 PLAYERS" on the title screen is "MULTIPLAYER" now and
   opens a list of 2 to 6 players. Two play the game as it always was. Three or more get what two have:
   - Everybody chooses a rider at the same time, with a hand of their own on the screen; the fastest one gets the
-    rider. The two panels show the riders of whoever moved last, with their number beside them.
+    rider. The two panels show the riders of whoever moved last.
   - Everybody has a shop, money, points and parts of their own. Shop and race results are shown for all at once, two
     players to a screen as in the game for two, side by side; who is done reads "READY" until the others are.
   - In a race each player has a view that follows their own bike, with their rank, laps and items, and their lap times
@@ -19,8 +19,8 @@ Newest first. The version is in `VERSION`.
   order they were plugged in; up to eight controllers are seen now, not four. If some are missing, a line says so.
 - What a party does not have yet: the battle race and practice; passwords for more than players 1 and 2, so a
   saved state is the way to go on another day; the sound of more than the first view; vibration for more than
-  players 1 and 2; and the lighting, the night, the view from behind, smooth motion and the television styles in the
-  views of a race. It is not for online play. A key or button does not save or load a state in a party: the
+  players 1 and 2; and the lighting, the night, the view from behind and smooth motion in the views of a race, which
+  do have the picture styles. It is not for online play. A key or button does not save or load a state in a party: the
   settings menu does, and a state saved in the results or the shop begins again with the results.
 - With several views the sound keeps a larger reserve (80 ms instead of 50), so that a late picture does not leave a
   gap in the music, and the echo of replaced songs is that of the first view only.
