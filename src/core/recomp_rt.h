@@ -19,7 +19,8 @@
 #define RTI() do { IO(); IO(); set_p(pull8()); u16 t_ = pull16(); g.pb = pull8(); LEAVE(t_); } while (0)
 
 // Before an instruction config/*.hooks lists: the party may look at the machine, change it, or go on elsewhere.
-extern int g_party, g_party_menu;
+extern PER_VIEW int g_party;
+extern int g_party_menu;
 bool party_hook(u32 pc);
 #define HOOK(at) do { if (UNLIKELY(g_party | g_party_menu) && party_hook(at)) LEAVE(g.pc); } while (0)
 

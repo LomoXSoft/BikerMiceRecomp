@@ -105,7 +105,7 @@ static u8 shift(int row, u8 v) {
   }
 }
 
-static int s_extra;
+static PER_VIEW int s_extra;
 static void branch(bool t) { s8 d = (s8)fetch(); if (t) { A.pc += d; s_extra = 2; } }
 
 static u16 operand_address(int col, bool odd) {

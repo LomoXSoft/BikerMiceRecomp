@@ -11,5 +11,5 @@ bool scenery_block(int bg, int cell, int *block);
 
 // Caves: the colour of the depth below the track (-1: there is none), and the block of
 // the floor that is seen faintly in it.
-extern int g_depth_color;
+extern PER_VIEW int g_depth_color;
 int scenery_depth_block(int cell);

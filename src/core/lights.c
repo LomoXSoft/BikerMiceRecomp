@@ -14,8 +14,8 @@
 #include "lights.h"
 #include "widescreen.h"
 
-u16 g_light_tag[MAX_H][MAX_W];
-u8 g_light_under[MAX_H][MAX_W];
+PER_VIEW u16 (*g_light_tag_room)[MAX_H][MAX_W];
+PER_VIEW u8 (*g_light_under_room)[MAX_H][MAX_W];
 
 enum { CELL = 4, CW = MAX_W / CELL + 1, CH = MAX_H / CELL + 1 }; // the light is kept in cells of 4 x 4 pixels
 enum { NEAR = 1, FAR = 5 };          // how far it spreads, in cells: a halo around the lamp, and the room it lights
@@ -183,8 +183,8 @@ static const Machine k_machine[] = {
   {{0x0efe, 0x40f9}, 2, 8.5f, 11, 16, 98, 0.40f, 0.80f, {0.62f, 0.52f, 0.12f}, 0, 0, 0x0400, k_karbunkle_lamp, false, NULL, 0}, // two round yellow globes at the front of the walker, as high as its legs: wide light
   {{0, 0}, 1, 0, 12, 12, 124, 0.36f, 1.00f, {0.50f, 0.47f, 0.38f}, 1.0f, 0, 0, NULL, false, NULL, 0}, // not known, as while a hit changes its colours for the first time
 };
-static u8 s_who[6] = {SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE};
-static const Lamp *s_pose[6]; // the drawing each shows, NULL if its lamp is not known in it
+static PER_VIEW u8 s_who[6] = {SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE, SOMEONE};
+static PER_VIEW const Lamp *s_pose[6]; // the drawing each shows, NULL if its lamp is not known in it
 // Karbunkle's walker fires a jet below it while it is in the air. The jet has the yellow of
 // the globes, and sits lower than they do. Its light stays where it burns, between the legs.
 enum { JET_PIXELS = 30, JET_BELOW = 8, JET_WIDE = 12, JET_HIGH = 8 };
@@ -209,13 +209,13 @@ typedef struct {
 } Bike;
 // The game works on the next picture while the PPU draws this one, so the riders are read
 // when it has finished: where they will be, where they are in this picture, and before it.
-static Bike s_next[RIDERS], s_bike[RIDERS], s_before[RIDERS];
-static int s_ox[MAX_H], s_oy[MAX_H];
-static bool s_known[MAX_H];
-float g_light_back; // this picture lies so far back towards the previous frame, 0 to 1
-static bool s_shadows; // the game's shadow sprite is what it is on a track
-static int s_jet = -1, s_jet_pixels, s_jet_x, s_jet_y; // Karbunkle in the air: which rider, and the pixels of the jet in this view: how many, and their places added up
-static float s_dark[CH][CW];
+static PER_VIEW Bike s_next[RIDERS], s_bike[RIDERS], s_before[RIDERS];
+static PER_VIEW int s_ox[MAX_H], s_oy[MAX_H];
+static PER_VIEW bool s_known[MAX_H];
+PER_VIEW float g_light_back; // this picture lies so far back towards the previous frame, 0 to 1
+static PER_VIEW bool s_shadows; // the game's shadow sprite is what it is on a track
+static PER_VIEW int s_jet = -1, s_jet_pixels, s_jet_x, s_jet_y; // Karbunkle in the air: which rider, and the pixels of the jet in this view: how many, and their places added up
+static PER_VIEW float s_dark[CH][CW];
 
 // The ground. The game keeps a map of its track for the riders, a byte for each patch of 16 by
 // 16: the high half is its level in steps of 16, the low half what it is. 0 is no ground, and
@@ -224,29 +224,30 @@ static float s_dark[CH][CW];
 enum { MAP = 0x10000, GRID = 128, PATCH = 16, NO_LEVEL = 15, SLOPE = 8, STEP = 4 };
 #define NOWHERE (-10000.0f)
 #define ENDLESS 10000.0f
-static u8 s_map[GRID * GRID];
-static s16 s_level[GRID * GRID]; // of each patch; below 0: no ground
-static int s_low, s_high = -1;   // the levels of this track
+static PER_VIEW u8 s_map[GRID * GRID];
+static PER_VIEW s16 s_level[GRID * GRID]; // of each patch; below 0: no ground
+static PER_VIEW int s_low, s_high = -1;   // the levels of this track
 // What a cell of the picture shows: ground at x, y, as high as h, or none, h NOWHERE. Without
 // ground it may show what stands at the far end of the road: so high above its foot, which is
 // at wx, wy, on a road as high as wh, and looking the way nx, ny.
 enum { NO_WALL, MAP_WALL, ROAD_END, TALL = 64 };
 typedef struct { float x, y, h, wx, wy, wh, up, nx, ny; u8 wall; } Spot;
-static Spot s_spot[CH][CW];
-static u8 s_solved[CH][CW];
+static PER_VIEW Spot (*p_spot)[CH][CW];
+#define s_spot (*p_spot)
+static PER_VIEW u8 s_solved[CH][CW];
 
-static float s_weight[LIGHT_LAYERS][256];
+static PER_VIEW float s_weight[LIGHT_LAYERS][256];
 #define LAYER(tag) ((tag) >> 8 & 7)
 #define WEIGHT(tag) ((tag) & LIGHT_DULL ? 0 : s_weight[LAYER(tag)][(tag) & 0xff])
-static int s_style = -1;
-static unsigned s_clock; // frames, for what moves by itself
-static float s_linear[256];
-static float s_light[3][CH][CW], s_wide[3][CH][CW];
-static float s_dusk[256]; // what the upper layer of the track adds at night
-static float s_air[3][CH][CW];  // the light without the beams, for what stands in front of the ground
-static float s_near[3][CH][CW]; // of the beams, what glows on the machines themselves
-static float s_wall[3][CH][CW]; // the light on what stands on the track
-static bool s_night;
+static PER_VIEW int s_style = -1;
+static PER_VIEW unsigned s_clock; // frames, for what moves by itself
+static PER_VIEW float s_linear[256];
+static PER_VIEW float s_light[3][CH][CW], s_wide[3][CH][CW];
+static PER_VIEW float s_dusk[256]; // what the upper layer of the track adds at night
+static PER_VIEW float s_air[3][CH][CW];  // the light without the beams, for what stands in front of the ground
+static PER_VIEW float s_near[3][CH][CW]; // of the beams, what glows on the machines themselves
+static PER_VIEW float s_wall[3][CH][CW]; // the light on what stands on the track
+static PER_VIEW bool s_night;
 
 static void set_style(int style) {
   memset(s_weight, 0, sizeof s_weight);
@@ -560,8 +561,8 @@ enum { FLOOR, STANDS, OTHER, FOOT = 2 };
 // the road, or a wall.
 enum { OPEN, PAVED, WALLED };
 static const u8 k_beyond[STYLES] = {PAVED, OPEN, WALLED, PAVED, WALLED}; // city, beach, fortress, desert, factory
-static u8 s_kind[CH][CW];
-static s16 s_foot[CH][CW]; // the row of the floor below a cell that stands; below 0: none
+static PER_VIEW u8 s_kind[CH][CW];
+static PER_VIEW s16 s_foot[CH][CW]; // the row of the floor below a cell that stands; below 0: none
 
 static void footing(int top, int bottom, int width, int w, int h) {
   for (int cx = 0; cx < w; cx++) {
@@ -941,8 +942,10 @@ enum { GLINT_W = 24, GLINT_H = 12, GLINT_LIFE = 12 };
 static bool water(int i) { return (i >= 41 && i <= 47) || (i >= 61 && i <= 63) || (i >= 91 && i <= 95); }
 static bool rim(int i) { return i == 46 || i == 47 || i == 62 || i == 63 || i == 94 || i == 95; } // the pale line the game draws along a shore
 static bool open_sea(int i) { return i == DEEP_A || i == DEEP_B || i == FLAT_A || i == FLAT_B; }
-static u8 s_far[MAX_H][MAX_W]; // from the shore, in half pixels
-static int s_run[MAX_H * MAX_W];
+static PER_VIEW u8 (*p_far)[MAX_H][MAX_W];
+#define s_far (*p_far) // from the shore, in half pixels
+static PER_VIEW int (*p_run)[MAX_H * MAX_W];
+#define s_run (*p_run)
 static u32 toward(u32 was, const float to[3], float part) {
   u32 out = was & 0xff000000;
   for (int k = 0; k < 3; k++) {
@@ -951,8 +954,10 @@ static u32 toward(u32 was, const float to[3], float part) {
   }
   return out;
 }
-static u32 s_sea[MAX_H][MAX_W];
-static u8 s_wet[MAX_H][MAX_W];
+static PER_VIEW u32 (*p_sea)[MAX_H][MAX_W];
+#define s_sea (*p_sea)
+static PER_VIEW u8 (*p_wet)[MAX_H][MAX_W];
+#define s_wet (*p_wet)
 
 static int wrap(int a, int n) { return (a %= n) < 0 ? a + n : a; }
 static int cell_of(int a, int n) { return a >= 0 ? a / n : -((-a + n - 1) / n); }
@@ -1034,7 +1039,7 @@ static void sea(int width, int top, int bottom) {
   // while. A bridge has no such line and no shore. From a few pixels out a line of foam runs
   // up to the shore, slower as it arrives, and then falls back and fades. Along the shore it
   // does not all come in at once.
-  static float lag_a[SURF_A], lag_b[SURF_B];
+  static PER_VIEW float lag_a[SURF_A], lag_b[SURF_B];
   if (lag_a[SURF_A / 4] == 0) {
     for (int i = 0; i < SURF_A; i++) lag_a[i] = 0.35f * sinf(6.2831853f * i / SURF_A);
     for (int i = 0; i < SURF_B; i++) lag_b[i] = 0.25f * sinf(6.2831853f * i / SURF_B + 1.3f);
@@ -1171,4 +1176,9 @@ void lights_apply(int width, int height) {
     if (style == BEACH) sea(width, top, bottom);
     light_view(width, top, bottom);
   }
+}
+
+void lights_make_room(void) {
+  MAKE_ROOM(g_light_tag_room); MAKE_ROOM(g_light_under_room);
+  MAKE_ROOM(p_spot); MAKE_ROOM(p_far); MAKE_ROOM(p_run); MAKE_ROOM(p_sea); MAKE_ROOM(p_wet);
 }

@@ -3,7 +3,7 @@
 #include "snes.h"
 
 ExecMode g_exec_mode = EXEC_INTERP;
-u64 g_interp_steps, g_recomp_calls;
+PER_VIEW u64 g_interp_steps, g_recomp_calls;
 u8 *g_coverage;
 
 typedef struct { RecompFn fn; int entry; } Slot;

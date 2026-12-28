@@ -675,9 +675,9 @@ static void apply(MenuId id) {
     case M_SPRITES: case M_OVERHAUL: case M_NIGHT: case M_BEHIND:
       g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
       g_opt.new_art = s_cfg.overhaul;
-      g_opt.lights = s_cfg.overhaul && !s_views; // the lights and the view from behind go by the frame before, of one machine
-      g_opt.night = s_cfg.overhaul && s_cfg.night && !s_views;
-      g_opt.chase = s_cfg.behind && !s_views;
+      g_opt.lights = s_cfg.overhaul;
+      g_opt.night = s_cfg.overhaul && s_cfg.night;
+      g_opt.chase = s_cfg.behind;
       if (menu_is_open() && !s_net) redraw();
       break;
     case M_VOLUME: play_riff(RIFF_PICK, s_cfg.volume); break; // to hear how loud it is
@@ -790,6 +790,7 @@ static double display_clock(double now, double refresh) {
   static double clock, last, average;
   average += (SDL_min(now - last, 0.1) - average) * 0.05;
   last = now;
+  if (average > refresh * 1.5) refresh *= floor(average / refresh + 0.5); // a picture takes longer than one: every second or third then, as evenly
   if (fabs(average - refresh) > refresh * 0.1) return clock = now;
   double error = now - (clock + refresh); // one late pass is made up for by the next, which is early
   if (fabs(error) > refresh * 1.5) return clock = now;
@@ -805,6 +806,17 @@ static void net_ended(NetState s) {
        : s == NET_DESYNC ? "The two games no longer match."
        : s == NET_OTHER_REGION ? "The host plays the other region's version." : s == NET_OTHER_VERSION ? "The host has another version of this program."
        : s == NET_BUSY ? "The host is already playing with someone else." : "The online game is over.");
+}
+
+// The views of a party with all their lights, or in 3D, take a good part of the time between
+// two frames of the game, which goes first: moments between are drawn if that leaves enough
+// for more pictures than the game has frames. "took" is the time it took to draw one.
+static bool time_between(double took, double period) {
+  static double average;
+  static bool enough = true;
+  average += (SDL_min(took, period * 2) - average) * 0.05;
+  if (!s_views) { average = 0; return enough = true; }
+  return enough = average < period * (enough ? 0.75 : 0.6);
 }
 
 // Returns false when no frame could be run because the other player is behind.
@@ -830,10 +842,11 @@ static bool net_run_frame(void) {
 // ---- party ----------------------------------------------------------------------------
 // Three to six players: src/core/party.c runs a machine for each picture. The machine in g is
 // the first player's; it is the one that is heard, saved and rewound.
-static void show_view(int k) {
+static void show_view(int k, const Snes *m, const u32 (*picture)[MAX_W]) {
+  (void)m;
   need_texture(&s_view_tex[k], MAX_W, MAX_H, SDL_TEXTUREACCESS_STREAMING);
-  SDL_UpdateTexture(s_view_tex[k], NULL, g_fb, MAX_W * sizeof(u32));
-  memcpy(s_view_px[k], g_fb, sizeof g_fb);
+  SDL_UpdateTexture(s_view_tex[k], NULL, picture, MAX_W * sizeof(u32));
+  memcpy(s_view_px[k], picture, sizeof g_fb);
 }
 
 static bool has_device(int p) { return s_pad[p] || s_layout[p] >= 0; }
@@ -856,7 +869,6 @@ static void follow_party(void) {
   s_layout_now = layout;
   s_views = views;
   apply_aspect();
-  apply(M_OVERHAUL);
 }
 
 static u16 s_test_pads[PARTY_MAX]; // tests: buttons held by players who are not there
@@ -1066,7 +1078,9 @@ int main(int argc, char **argv) {
     int refresh = display >= 0 && !SDL_GetCurrentDisplayMode(display, &mode) ? mode.refresh_rate : 0;
     if (s_cfg.display_rate) refresh = s_cfg.display_rate;
     int speed = !s_net && keys[SDL_SCANCODE_TAB] ? s_cfg.fast_forward : 1;
-    g_opt.interpolate = s_cfg.interpolate && refresh > fps * 1.1 && !s_views;
+    static double took;
+    g_opt.interpolate = s_cfg.interpolate && refresh > fps * 1.1;
+    const bool between = time_between(took, period) && g_opt.interpolate;
 
     if ((paused && !step && !s_net) || (menu_is_open() && !s_net)) {
       rumble_stop();
@@ -1080,27 +1094,34 @@ int main(int argc, char **argv) {
     } else {
       // "due" is when the next frame has to run. Without interpolation we wait for it;
       // with it we keep redrawing in between at the pace of the display.
-      if (!g_opt.interpolate && due > now) {
+      if (!between && due > now) {
         SDL_Delay((Uint32)((due - now) * 1000));
         now = SDL_GetPerformanceCounter() / freq;
         if (now < due) now = due;
       }
-      if (g_opt.interpolate) now = display_clock(now, 1.0 / refresh);
+      if (between) now = display_clock(now, 1.0 / refresh);
       if (due < now - 0.1) due = now; // after a hiccup, do not try to catch up
+      const double began = SDL_GetPerformanceCounter() / freq;
       for (int k = 0; k < 4 && due <= now; k++) {
         if (s_net) {
           if (!net_run_frame()) { due = now + 0.001; break; }
           // the side that is ahead slows down by up to 3 percent
           due += period * (1 + 0.01 * SDL_clamp(net_lead(), 0, 3));
         } else {
-          for (int i = 0; i < speed; i++) { run_frame(i > 0); rewind_record(); }
+          for (int i = 0; i < speed; i++) {
+            g_opt.skip_render = s_views && speed == 1 && !step && (between || (k < 3 && due + period <= now)); // it is drawn below, or the next one is
+            run_frame(i > 0);
+            g_opt.skip_render = false;
+            rewind_record();
+          }
           due += period;
         }
         rumble_pads();
       }
       if (s_net) net_poll();
-      if (g_opt.interpolate && speed == 1 && !step) ppu_interpolate(1 - (due - now) / period);
-      if (g_opt.interpolate && spinning) SDL_Delay(1);
+      if (between && speed == 1 && !step) party_between(1 - (due - now) / period, show_view);
+      took = SDL_GetPerformanceCounter() / freq - began;
+      if (between && spinning) SDL_Delay(1);
       step = false;
     }
     net_status();

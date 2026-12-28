@@ -8,10 +8,13 @@
 // background that covers the riders, LIGHT_SHADE where the game puts a rider's shadow, and
 // LIGHT_DULL a sprite that has the colours of a light and is none.
 enum { LIGHT_NONE = 0xffff, LIGHT_FRONT = 0x8000, LIGHT_SHADE = 0x4000, LIGHT_DULL = 0x0800, LIGHT_OBJ = 4, LIGHT_BACK = 5, LIGHT_PANEL = 6, LIGHT_LAYERS = 7 };
-extern u16 g_light_tag[MAX_H][MAX_W];
-extern u8 g_light_under[MAX_H][MAX_W];   // where the backdrop shows the other screen through: the colour of that, as its place in the palette
+extern PER_VIEW u16 (*g_light_tag_room)[MAX_H][MAX_W];
+#define g_light_tag (*g_light_tag_room)
+extern PER_VIEW u8 (*g_light_under_room)[MAX_H][MAX_W];
+#define g_light_under (*g_light_under_room) // where the backdrop shows the other screen through: the colour of that, as its place in the palette
 
-extern float g_light_back;                // set by the PPU for a picture between two frames
+extern PER_VIEW float g_light_back;                // set by the PPU for a picture between two frames
+void lights_make_room(void);              // see snes_make_room()
 void lights_begin_frame(void);            // before the first line of a frame of the game
 void lights_end_frame(void);              // after its last line: where the riders are
 bool lights_shadow(int tile, int palette); // this sprite is a shadow: the PPU leaves it out and marks its place

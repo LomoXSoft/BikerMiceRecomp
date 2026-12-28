@@ -2,9 +2,12 @@
 #include <string.h>
 #include "cpu_ops.h"
 #include "party.h"
+#include "lights.h"
+#include "chase.h"
 
-Snes g;
-const u8 *g_rom;
+PER_VIEW Snes g;
+PER_VIEW const u8 *g_rom;
+PER_VIEW bool g_unheard;
 u32 g_rom_mask;
 bool g_pal;
 SnesOptions g_opt;
@@ -12,7 +15,7 @@ SnesOptions g_opt;
 enum { H_REFRESH = 538, H_HBLANK = 1096, H_RENDER = 1104, LINE_CLOCKS = 1364 };
 enum { ST_LINE_START, ST_REFRESH, ST_RENDER };
 
-static u16 s_input[2];
+static PER_VIEW u16 s_input[2];
 void snes_set_input(int port, u16 b) { s_input[port & 1] = b; }
 
 static int vblank_line(void) { return g.setini & 4 ? 240 : 225; }
@@ -340,7 +343,14 @@ void snes_write(u32 a, u8 v) {
 }
 
 // ---- lifecycle ---------------------------------------------------------------------------
+void snes_make_room(void) {
+  ppu_make_room();
+  lights_make_room();
+  chase_make_room();
+}
+
 void snes_init(const u8 *rom, u32 size, bool pal) {
+  snes_make_room();
   g_rom = rom;
   g_rom_mask = size - 1;
   g_pal = pal;

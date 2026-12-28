@@ -69,14 +69,15 @@ foreach(name shop shop_narrow shop_two shop_two_narrow)
   list(APPEND ART_SOURCES ${GEN}/art_${name}.c)
 endforeach()
 
-add_library(core STATIC src/core/apu.c src/core/bus.c src/core/dsp.c src/core/exec.c src/core/interp.c src/core/ppu.c src/core/widescreen.c src/core/scenery.c src/core/lights.c src/core/chase.c src/core/party.c
+add_library(core STATIC src/core/apu.c src/core/bus.c src/core/dsp.c src/core/exec.c src/core/interp.c src/core/ppu.c src/core/widescreen.c src/core/scenery.c src/core/lights.c src/core/chase.c src/core/party.c src/core/crew.c
   src/port/rom.c ${GEN}/images.c ${ART_SOURCES} ${GEN_SOURCES})
 # The generated files are large; -O1 keeps the build short and is far more than fast enough.
 set_source_files_properties(${GEN_SOURCES} PROPERTIES COMPILE_OPTIONS "-O1")
 target_include_directories(core PUBLIC src/core)
 target_compile_options(core PRIVATE -Wall -Wextra -Wno-unused-label)
 if(UNIX)
-  target_link_libraries(core PUBLIC m)
+  find_package(Threads REQUIRED)
+  target_link_libraries(core PUBLIC m Threads::Threads)
 endif()
 
 add_executable(headless src/port/headless.c)
@@ -148,6 +149,7 @@ foreach(tag usa eur)
         COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/lockstep.py $<TARGET_FILE:headless> ${ROM_${T}} ${script})
     endforeach()
     add_test(NAME party_${tag} COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/party.py $<TARGET_FILE:headless> ${ROM_${T}})
+    add_test(NAME views_${tag} COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/views.py $<TARGET_FILE:headless> ${ROM_${T}})
     add_test(NAME netplay_${tag} COMMAND Python3::Interpreter ${CMAKE_SOURCE_DIR}/tests/netplay.py $<TARGET_FILE:nettest> ${ROM_${T}} ${port_${tag}})
   endif()
 endforeach()

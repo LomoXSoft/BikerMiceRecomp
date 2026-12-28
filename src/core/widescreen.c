@@ -34,9 +34,9 @@ typedef enum {
   S_LOGO, S_IRIS, S_TITLE, S_SELECT, S_COURSES, S_WALL, S_GARAGE, S_CARD, S_CONGRATULATIONS, S_CREDITS,
   S_RACE, S_LAP_TIMES, S_ROUND_RESULT, S_DEMO, // with a track
 } Screen;
-static Screen s_screen;
-static int s_camera[2][2];
-static bool s_unfolding, s_whole_wall, s_two_shops;
+static PER_VIEW Screen s_screen;
+static PER_VIEW int s_camera[2][2];
+static PER_VIEW bool s_unfolding, s_whole_wall, s_two_shops;
 
 static const u16 k_clip_tests[2][4] = {{0x9e87, 0x9eff, 0x9f5b, 0x9fd3}, {0x9fa9, 0xa021, 0xa07d, 0xa0f5}}; // bank $80
 // Player select: a rider who leaves gets this many frames to drive, up to $c000, which ends
@@ -44,7 +44,11 @@ static const u16 k_clip_tests[2][4] = {{0x9e87, 0x9eff, 0x9f5b, 0x9fd3}, {0x9fa9
 static const u16 k_leave[2][2] = {{0xd1f5, 0xd2f3}, {0xd31b, 0xd429}}; // bank $80
 int wide_leave(void) { return 0xbfd7 - (g_opt.extra + 7) / 8; } // they move about 8 columns a frame
 
+static int s_version = 1;
+int wide_version(void) { return s_version; }
+
 void wide_configure(u8 *rom, int extra) {
+  s_version++;
   static const u16 k_left[4] = {0xfff0, 0xffe0, 0xfff0, 0xffe0};
   g_opt.extra = extra < 0 ? 0 : extra > MAX_EXTRA ? MAX_EXTRA : extra;
   for (int i = 0; i < 4; i++) {
@@ -160,7 +164,7 @@ static bool stage_entry(int bg, int tx, int ty, u16 *entry) {
 // ---- letters of the demo --------------------------------------------------------------
 // The track is seen through big letters that scroll by on BG3. What has left the picture
 // is still in the tilemap; what comes next is read from the game's list of columns.
-static u16 s_letters[64][32]; // by column number, like the tilemap
+static PER_VIEW u16 s_letters[64][32]; // by column number, like the tilemap
 
 static void read_letters(void) {
   int at = ram16(0x70), col = ram16(0x7e) + !(g.wram[0x72] & 1);
@@ -259,7 +263,7 @@ static const Patch k_shadows[] = {
     {FILL, {-6, 28, 2, 4}, 0, 31}, {COPY, {-4, 15, 4, 12}, 4, 20}, {FILL, {-4, 27, 4, 5}, 0, 31},
 };
 enum { SIDE = MAX_EXTRA / 8, SHADOWS_Y = 160 }; // the shadows of the map begin at this line of the picture
-static u16 s_patched[2][32][2 * SIDE]; // the tile to take, + 1; 0: nothing there
+static PER_VIEW u16 s_patched[2][32][2 * SIDE]; // the tile to take, + 1; 0: nothing there
 
 static void lay_patches(u16 (*out)[2 * SIDE], const Patch *p, int n) {
   for (; n--; p++)
@@ -410,8 +414,9 @@ int wide_panel_shift(int x, int line) {
 // one from the player's ROM. The game fades this screen in and out by taking the same amount
 // from every color of its text, down to black; the picture behind loses as much.
 static const u32 *s_logo;
-static int s_logo_w, s_logo_h, s_options_fade;
-static bool s_options;
+static int s_logo_w, s_logo_h;
+static PER_VIEW int s_options_fade;
+static PER_VIEW bool s_options;
 static void fade_options(void) {
   int brightest = 0;
   for (int i = 1; i < 32; i++)
@@ -487,7 +492,7 @@ static Screen find_screen(void) {
 // and it comes round every 512 columns: in at one edge of the screen and out at the other.
 enum { DRIFTER = 4, SCROLL_X = 0x1c00, FRAMES = 0x88, COURSE = 0xa0, FLAMES = 0x18, FLAMES_END = 0x1e };
 enum { ROUND = 512, BEHIND = 384 }; // from this column on it is on its way round, behind the left edge
-static struct { bool seen; u8 x, y; int column; } s_drifter[2];
+static PER_VIEW struct { bool seen; u8 x, y; int column; } s_drifter[2];
 
 bool wide_sprite_drifts(int slot, int tile) {
   return wide_track() && (slot == DRIFTER || slot == DRIFTER + 1) && (tile == 0x1ec || tile == 0x1ee);
@@ -518,7 +523,7 @@ static void follow_drifters(void) {
 // x: where the sprite list has it, which may be between two frames
 int wide_drifter_x(int slot, int x) { return column_near(x, s_drifter[slot - DRIFTER].column); }
 
-static bool s_scene; // a track is on the screen, in the original format too
+static PER_VIEW bool s_scene; // a track is on the screen, in the original format too
 void wide_begin_frame(void) {
   bool garage = ram16(0x3a) == 6 && (ram16(0x80) == 3 || ram16(0x80) == 4);
   // the original picture is left alone, except that the garage has new artwork

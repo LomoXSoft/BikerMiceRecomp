@@ -14,9 +14,9 @@
 enum { MAP_W = 128, MAP_H = 64, CELLS = MAP_W * MAP_H, BG1_MAP = 0x14000, BG2_MAP = 0x1cc00, NONE = 0xffff };
 enum { CITY_VOID = 191, DEPTH = 5, TOWER = 228 }; // block numbers
 
-int g_depth_color = -1;
-static u16 s_block[2][CELLS]; // numbers of the added blocks, or NONE
-static bool s_free[CELLS];    // nothing stands here yet, nor right beside it
+PER_VIEW int g_depth_color = -1;
+static PER_VIEW u16 s_block[2][CELLS]; // numbers of the added blocks, or NONE
+static PER_VIEW bool s_free[CELLS];    // nothing stands here yet, nor right beside it
 
 static int block_at(int bg, int cell) {
   const u8 *p = g.wram + BG1_MAP + cell * 2;
@@ -63,11 +63,11 @@ typedef struct {
   int n, left, right, bottom; // extent from the first part, which is in the top row
   struct { s16 x, y, block; } part[MAX_PARTS];
 } Building;
-static Building s_building[MAX_BUILDINGS];
-static int s_num_buildings;
+static PER_VIEW Building s_building[MAX_BUILDINGS];
+static PER_VIEW int s_num_buildings;
 
 static bool read_building(int cell, bool *seen, const bool *present, Building *b) {
-  static s16 list[CELLS];
+  static PER_VIEW s16 list[CELLS];
   int n = 0, top = cell / MAP_W, x0 = cell % MAP_W, left = 0, right = 0, bottom = 0;
   bool good = top > 0, roof = false; // the edge of the map cuts some off; ruins have no roof
   list[n++] = cell;
@@ -99,7 +99,7 @@ static bool read_building(int cell, bool *seen, const bool *present, Building *b
 }
 
 static void find_buildings(void) {
-  static bool seen[CELLS];
+  static PER_VIEW bool seen[CELLS];
   bool present[2048] = {false};
   memset(seen, 0, sizeof seen);
   for (int c = 0; c < CELLS; c++) present[block_at(0, c)] = present[block_at(1, c)] = true;
@@ -182,7 +182,7 @@ static int color_of_block(int b) {
 
 // ---- all ------------------------------------------------------------------------------
 void scenery_update(void) {
-  static u32 last;
+  static PER_VIEW u32 last;
   u32 h = 2166136261u;
   for (u32 a = BG1_MAP; a < BG2_MAP + CELLS; a += 4) { // both maps and the blocks between them
     u32 v;

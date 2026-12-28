@@ -7,7 +7,7 @@
 #include "lights.h"
 #include "chase.h"
 
-u32 g_fb[MAX_H][MAX_W];
+PER_VIEW u32 (*g_fb_room)[MAX_H][MAX_W];
 int ppu_height(void) { return g.setini & 4 ? 239 : 224; }
 
 #define OPAQUE 0x80000000u
@@ -17,10 +17,10 @@ int ppu_height(void) { return g.setini & 4 ? 239 : 224; }
 #define INDEX(i) ((u32)((i) & 0xff) << 16) // the place in the palette, for the lights
 enum { L_BG1, L_BG2, L_BG3, L_BG4, L_OBJ, L_BACK, L_MATH = 5 };
 
-static int E, W; // extra columns per side, total width
+static PER_VIEW int E, W; // extra columns per side, total width
 typedef struct { u16 color; u8 z, layer, index; } Pixel;
-static Pixel s_main[MAX_W], s_sub[MAX_W];
-static u32 s_line[MAX_W];
+static PER_VIEW Pixel s_main[MAX_W], s_sub[MAX_W];
+static PER_VIEW u32 s_line[MAX_W];
 
 static inline u16 cg(int i) { return g.cgram[i & 0xff]; }
 
@@ -57,7 +57,7 @@ static bool window_mask(int layer, u8 *mask) {
   return true;
 }
 
-static u8 s_tm; // layers on the main screen
+static PER_VIEW u8 s_tm; // layers on the main screen
 
 static void merge(int layer, u8 zlow, u8 zhigh) {
   u8 mask[MAX_W];
@@ -251,10 +251,10 @@ static void draw_mode7(int bg, int line) {
 static const u8 k_obj_size[8][2][2] = {
   {{8, 8}, {16, 16}}, {{8, 8}, {32, 32}}, {{8, 8}, {64, 64}}, {{16, 16}, {32, 32}},
   {{16, 16}, {64, 64}}, {{32, 32}, {64, 64}}, {{16, 32}, {32, 64}}, {{16, 32}, {32, 32}}};
-static u8 s_obj_prio[MAX_W];
+static PER_VIEW u8 s_obj_prio[MAX_W];
 
-static u8 s_shade[MAX_W]; // with the lights: where a shadow lies on this line
-static u8 s_dull[MAX_W];  // and where the sprite in front is one that does not shine
+static PER_VIEW u8 s_shade[MAX_W]; // with the lights: where a shadow lies on this line
+static PER_VIEW u8 s_dull[MAX_W];  // and where the sprite in front is one that does not shine
 
 static void draw_sprites(int line) {
   int first = g.oamadd & 0x8000 ? (g.oam_addr >> 2 & 0x7f) : 0;
@@ -274,7 +274,7 @@ static void draw_sprites(int line) {
     hit[n].x = x; hit[n].row = row; hit[n].idx = i; hit[n++].w = sz[0];
   }
   // Tiles are fetched starting from the last sprite in range; what does not fit is dropped.
-  static struct { s16 x; u8 pix[8], pal, prio, shade, dull; } tiles[1024];
+  static PER_VIEW struct { s16 x; u8 pix[8], pal, prio, shade, dull; } tiles[1024];
   int nt = 0;
   for (int k = n - 1; k >= 0; k--) {
     const u8 *o = &g.oam[hit[k].idx * 4];
@@ -400,7 +400,7 @@ static void render_line(int line) {
   u8 win[MAX_W];
   window_mask(L_MATH, win);
   int clip = g.cgwsel >> 6, prevent = g.cgwsel >> 4 & 3, bright = g.inidisp & 15;
-  static u8 lut[16][32];
+  static PER_VIEW u8 lut[16][32];
   if (!lut[15][31])
     for (int b = 0; b < 16; b++) for (int c = 0; c < 32; c++) lut[b][c] = ((c << 3 | c >> 2) * b + 7) / 15;
   const u8 *l = lut[bright];
@@ -444,8 +444,9 @@ typedef struct {
   struct { int line; u8 oam[544]; Motion motion[128]; } lists[MAX_LISTS];
   int num_lists;
 } Recording;
-static Recording s_rec[2];
-static int s_cur;
+static PER_VIEW Recording (*p_rec)[2];
+#define s_rec (*p_rec)
+static PER_VIEW int s_cur;
 enum { MAX_MOTION = 32 }; // larger steps are cuts, not motion
 
 static void track_sprites(void);
@@ -562,8 +563,8 @@ static void interpolate_sprites(const u8 *cur, const Motion *motion, double back
 }
 
 void ppu_interpolate(double t) {
-  static u8 regs[REGS_SIZE], oam[544];
-  static u16 cgram[256];
+  static PER_VIEW u8 regs[REGS_SIZE], oam[544];
+  static PER_VIEW u16 cgram[256];
   bool range = g.obj_range_over, time = g.obj_time_over;
   double back = 1 - (t < 0 ? 0 : t > 1 ? 1 : t);
   g_light_back = (float)back;
@@ -600,6 +601,8 @@ void ppu_interpolate(double t) {
   g.obj_range_over = range;
   g.obj_time_over = time;
 }
+
+void ppu_make_room(void) { MAKE_ROOM(g_fb_room); MAKE_ROOM(p_rec); }
 
 // ---- registers -----------------------------------------------------------------------------------
 static bool vram_locked(void) { return !(g.inidisp & 0x80) && g.vpos < (g.setini & 4 ? 240 : 225); }

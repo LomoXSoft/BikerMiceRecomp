@@ -18,14 +18,19 @@ Newest first. The version is in `VERSION`.
 - Players 1 and 2 play with what the settings give them. Every further player needs a controller, dealt in the
   order they were plugged in; up to eight controllers are seen now, not four. If some are missing, a line says so.
 - What a party does not have yet: the battle race and practice; passwords for more than players 1 and 2, so a
-  saved state is the way to go on another day; the sound of more than the first view; vibration for more than
-  players 1 and 2; and the lighting, the night, the view from behind and smooth motion in the views of a race, which
-  do have the picture styles. It is not for online play. A key or button does not save or load a state in a party: the
+  saved state is the way to go on another day; the sound of more than the first view; and vibration for more than
+  players 1 and 2. It is not for online play. A key or button does not save or load a state in a party: the
   settings menu does, and a state saved in the results or the shop begins again with the results.
+- The views of a race have everything the game for one has: the picture styles, the lights, the night, smooth motion,
+  and the view from behind, with a camera behind the bike of each player. Each view is made on a processor core of its
+  own for that. On a fast display, smooth motion shows as many pictures between two frames of the game as there is
+  time for, at an even pace; if there is none, the game keeps its speed without them.
 - With several views the sound keeps a larger reserve (80 ms instead of 50), so that a late picture does not leave a
   gap in the music, and the echo of replaced songs is that of the first view only.
 - New test `party_*`: six players from the title screen by way of the choice of the riders and the shop into a race,
   the recompiled code against the interpreter, and the machine of another player's view against the first one's.
+  And `views_*`: the pictures of that race, at night and from behind, have to be the same whether the views are made at
+  the same time or one after the other.
 
 ## 0.1.2 - in the air, from behind
 - Race view from behind: Throttle in the air was drawn from the side or from the front, as the game has him,

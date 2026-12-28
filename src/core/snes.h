@@ -1,5 +1,6 @@
 // Machine state and public API of the runtime the recompiled code links against.
 #pragma once
+#include <stdlib.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -109,8 +110,14 @@ typedef struct {
   u8 wram[0x20000];
 } Snes;
 
-extern Snes g;
-extern const u8 *g_rom;
+// The pictures of a party are made on threads of their own (crew.h), each by a machine of its
+// own: what belongs to one machine or to the picture of it, there is one of for each thread.
+#define PER_VIEW _Thread_local
+// Large arrays of that kind are made for the threads that draw, not for every thread of the program.
+#define MAKE_ROOM(p) do { if (!(p) && !((p) = calloc(1, sizeof *(p)))) abort(); } while (0)
+void snes_make_room(void); // on each thread, before anything is drawn; snes_init() does it for its own
+extern PER_VIEW Snes g;
+extern PER_VIEW const u8 *g_rom;
 extern u32 g_rom_mask;
 extern bool g_pal;
 
@@ -125,9 +132,9 @@ typedef struct {
   bool chase;           // the races are seen from behind the bike
   bool no_sprite_limit; // lift the 32 sprites / 34 tiles per line limits
   bool mute_song[256];  // songs left out of the sound output because the host plays a replacement
-  bool unheard;         // the frames being run are of a machine nobody listens to
 } SnesOptions;
 extern SnesOptions g_opt;
+extern PER_VIEW bool g_unheard; // the machine of this thread is one nobody listens to
 
 void snes_init(const u8 *rom, u32 size, bool pal);
 void snes_reset(void);
@@ -141,8 +148,10 @@ void snes_state_save(void *dst);
 bool snes_state_load(const void *src, size_t size);
 
 // ---- PPU ----------------------------------------------------------------
-extern u32 g_fb[MAX_H][MAX_W]; // XRGB8888, SCREEN_W + 2 * extra columns used
+extern PER_VIEW u32 (*g_fb_room)[MAX_H][MAX_W];
+#define g_fb (*g_fb_room) // XRGB8888, SCREEN_W + 2 * extra columns used
 int ppu_height(void);
+void ppu_make_room(void);
 void ppu_line(int line);
 u8 ppu_read(u8 reg);
 void ppu_write(u8 reg, u8 v);
@@ -179,7 +188,7 @@ typedef struct {
 
 typedef enum { EXEC_RECOMP, EXEC_INTERP } ExecMode;
 extern ExecMode g_exec_mode;
-extern u64 g_interp_steps, g_recomp_calls;
+extern PER_VIEW u64 g_interp_steps, g_recomp_calls;
 extern u8 *g_coverage; // optional: 1 << mx recorded per 24-bit PC (instruction starts)
 
 void exec_init(const RecompImage *image); // NULL = interpreter only

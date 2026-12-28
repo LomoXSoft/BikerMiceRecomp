@@ -243,15 +243,15 @@ void dsp_sample(void) {
     int w, w_alt = 0;
     s16 *alt_cell = &s_alt_echo[D.echo_pos / 4][c];
     s16 o = finish_channel(&full, c, D.fir[c], (s16)(ram(a) | ram(a + 1) << 8), &w);
-    s16 o_alt = g_opt.unheard ? 0 : finish_channel(&alt, c, s_alt_fir[c], *alt_cell, &w_alt);
+    s16 o_alt = g_unheard ? 0 : finish_channel(&alt, c, s_alt_fir[c], *alt_cell, &w_alt);
     out[c] = use_alt ? o_alt : o;
-    if (!(D.regs[FLG] & 0x20)) { g.apu.ram[a] = (u8)w; g.apu.ram[(u16)(a + 1)] = w >> 8; if (!g_opt.unheard) *alt_cell = w_alt; }
+    if (!(D.regs[FLG] & 0x20)) { g.apu.ram[a] = (u8)w; g.apu.ram[(u16)(a + 1)] = w >> 8; if (!g_unheard) *alt_cell = w_alt; }
   }
   if (!D.echo_pos) D.echo_len = (D.regs[EDL] & 15) * 0x800;
   D.echo_pos += 4;
   if (D.echo_pos >= D.echo_len) D.echo_pos = 0;
 
-  if (g_opt.unheard) return;
+  if (g_unheard) return;
   if (s_wr - s_rd >= RING) s_rd++;
   s_ring[s_wr % RING][0] = out[0];
   s_ring[s_wr++ % RING][1] = out[1];

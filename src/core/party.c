@@ -34,9 +34,11 @@
 // not done in time, and it stirs its random number while it waits for the next frame. During
 // a party neither happens: a frame lasts until its work is done, with more lines if it has
 // to, and the random number is set afresh for each frame from where the riders are.
+#include <stdlib.h>
 #include <string.h>
 #include "party.h"
 #include "widescreen.h"
+#include "crew.h"
 #include "party_addr.h"
 
 enum {
@@ -71,12 +73,13 @@ enum { FADING = 0x1f50 };
 enum { POINTS = 0xfe24, TROPHIES = 0xfe18 }; // of each player in the championship, two bytes: for the races of a round, and for the rounds
 enum { SHOP = 3, TRACK = 4, RACING = 6, LAST_RACING = 9, RESULTS = 10 }; // of STEP
 
-int g_party, g_party_menu;
-static u8 *s_rom;
+PER_VIEW int g_party;
+int g_party_menu;
+static PER_VIEW u8 *s_rom; // each machine reads an image of its own: point() changes it
 static u8 s_offset[MAX_SITES];
 static u16 s_named[RIDER_SITES]; // what each of k_rider names in the game as it is
-static int s_follow;
-static u32 s_held;
+static PER_VIEW int s_follow;
+static PER_VIEW u32 s_held;
 
 static int ram16(u32 a) { return g.wram[a] | g.wram[a + 1] << 8; }
 static void set16(u32 a, int v) { g.wram[a] = (u8)v; g.wram[a + 1] = (u8)(v >> 8); }
@@ -490,6 +493,8 @@ void party_follow(int rider) {
   point();
 }
 
+int party_followed(void) { return s_follow; }
+
 bool party_hook(u32 pc) {
   int hook = 0;
   while (hook < HOOKS && k_hook[g_pal][hook] != pc) hook++;
@@ -598,6 +603,7 @@ static Snes s_moment; // of screens for two each: the one they all began from
 static int s_count;               // so many pictures: of the first machine only, 0
 static PartyLayout s_layout;
 static int s_mended;
+static int s_drew[PARTY_MAX]; // so many frames of this picture have been run: from the first on there is something to show, from the second on moments between
 
 PartyLayout party_layout(void) { return s_layout; }
 int party_pictures(void) { return s_count ? s_count : 1; }
@@ -695,12 +701,13 @@ static void follow_up(PartyShow *show) {
         g = s_machine[0];
         pair_up(k);
         s_machine[k] = g;
-        if (show) show(k);
+        if (show) show(k, &s_machine[k], (const u32 (*)[MAX_W])g_fb);
       }
       g = s_machine[0];
       u8 waits = g.wram[READY];
       pair_up(0);
       g.wram[READY] = waits;
+      memset(s_drew, 0, sizeof s_drew);
       s_layout = PARTY_PAIRS;
       s_count = pairs;
       return;
@@ -722,28 +729,74 @@ static void follow_up(PartyShow *show) {
   }
   party_forget();
   if (!views) return;
-  for (int k = 1; k < views; k++) { s_machine[k] = g; redraw(&s_machine[k]); if (show) show(k); }
+  for (int k = 1; k < views; k++) { s_machine[k] = g; redraw(&s_machine[k]); if (show) show(k, &s_machine[k], (const u32 (*)[MAX_W])g_fb); }
+  memset(s_drew, 0, sizeof s_drew);
   s_layout = PARTY_VIEWS;
   s_count = views;
 }
 
+// What the thread of picture k has to do. Its machine is in s_machine[k] between two frames,
+// where the others can look at it.
+static struct { const u16 *pad; const u8 *rom; int players, version; bool views, between; double t; } s_work;
+static const u32 (*s_picture[PARTY_MAX])[MAX_W];
+
+static void work(int k) {
+  static PER_VIEW u8 *image;
+  static PER_VIEW int version;
+  if (!image) {
+    snes_make_room();
+    image = malloc((size_t)g_rom_mask + 1);
+    if (!image) abort();
+    g_unheard = true; // only the first machine is heard
+    s_picture[k] = (const u32 (*)[MAX_W])g_fb;
+  }
+  if (version != s_work.version) {
+    memcpy(image, s_work.rom, (size_t)g_rom_mask + 1);
+    version = s_work.version;
+  }
+  g_rom = s_rom = image;
+  if (s_work.between) { ppu_interpolate(s_drew[k] > 1 ? s_work.t : 1); return; }
+  g_party = s_work.players;
+  s_follow = s_work.views ? k : 0;
+  point();
+  g = s_machine[k];
+  feed(s_work.pad, k);
+  snes_run_frame();
+  s_machine[k] = g;
+  if (s_drew[k] < 2) s_drew[k]++;
+}
+
+static void set_to_work(void) {
+  s_work.rom = s_rom;
+  s_work.players = g_party;
+  s_work.version = wide_version();
+  s_work.views = s_layout == PARTY_VIEWS;
+  if (!crew_begin(s_count - 1, work)) abort(); // no thread to be had: the system is out of everything
+}
+
 void party_frame(const u16 pad[PARTY_MAX], PartyShow *show) {
-  if (s_count) {
-    s_machine[0] = g;
-    g_opt.unheard = true; // only the first machine is heard
-    for (int k = 1; k < s_count; k++) {
-      g = s_machine[k];
-      feed(pad, k);
-      party_follow(s_layout == PARTY_VIEWS ? k : 0);
-      snes_run_frame();
-      s_machine[k] = g;
-      if (show) show(k);
-    }
-    g_opt.unheard = false;
-    g = s_machine[0];
+  const int others = s_count > 1 ? s_count : 0;
+  party_follow(0);
+  if (others) {
+    s_work.pad = pad;
+    s_work.between = false;
+    set_to_work();
   }
   feed(pad, 0);
-  party_follow(0);
   snes_run_frame();
+  if (others) crew_end();
+  for (int k = 1; k < others && show && !g_opt.skip_render; k++) show(k, &s_machine[k], s_picture[k]);
   follow_up(show);
+}
+
+void party_between(double t, PartyShow *show) {
+  const int others = s_count > 1 && s_drew[1] ? s_count : 0;
+  if (others) {
+    s_work.between = true;
+    s_work.t = t;
+    set_to_work();
+  }
+  ppu_interpolate(t);
+  if (others) crew_end();
+  for (int k = 1; k < s_count && show; k++) show(k, &s_machine[k], others ? s_picture[k] : (const u32 (*)[MAX_W])g_fb);
 }

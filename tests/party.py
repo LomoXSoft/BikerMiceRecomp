@@ -17,8 +17,7 @@ PLAYERS, FRAMES = 6, 4500
 VIEWS, PAIRS = 10 + PLAYERS, 20 + PLAYERS // 2  # what the runner says is on the screen
 
 
-def main():
-    exe, rom = sys.argv[1:3]
+def script_of(rom):
     # MULTIPLAYER; 6 PLAYERS; NORMAL. The other players do as the first, a little later:
     # the riders, "RACE" in the shop, and the race.
     events = taps(DOWN, 1060, 1061, 1) + taps(START, 1090, 1091, 1)
@@ -27,8 +26,12 @@ def main():
     data = open(rom, 'rb').read()
     if data[len(data) % 1024 + 0x7fd9] >= 2:  # the European intro takes longer
         events = [(f + 100, m) for f, m in events]
-    script = ','.join(f'{f}:{m:#x}' for f, m in sorted(events, key=lambda e: e[0]))
-    cmd = [exe, rom, '--frames', str(FRAMES), '--hash', '60', '--multiplayer', '--input', script]
+    return ','.join(f'{f}:{m:#x}' for f, m in sorted(events, key=lambda e: e[0]))
+
+
+def main():
+    exe, rom = sys.argv[1:3]
+    cmd = [exe, rom, '--frames', str(FRAMES), '--hash', '60', '--multiplayer', '--input', script_of(rom)]
     runs = [subprocess.Popen(cmd + extra, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             for extra in ([], ['--interp'], ['--picture', '4'])]
     (first, err), (interp, _), (other, _) = [p.communicate() for p in runs]

@@ -25,7 +25,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include "chase.h"
+#include "crew.h"
 #include "lights.h"
+#include "party.h"
 #include "widescreen.h"
 
 enum { PIC_W = 4096, PIC_H = 2048, WORLD = 2048, GRID = 128, PATCH = 16, MAP = 0x10000, LEVEL = 1024, NO_LEVEL = 15 };
@@ -47,13 +49,14 @@ static float place(const u8 *p) { return (float)(s32)(p[0] | p[1] << 8 | p[2] <<
 // Both layers of the whole picture, as places in the palette: what stands (0: nothing does),
 // and the ground. And how high the ground is at every point of the track, in halves.
 static u8 *s_up, *s_ground, *s_column; // the last: what stands once more, column by column
-static s16 *s_high;
+static PER_VIEW s16 *s_high;
 // Where one road crosses over another the map has one patch for both, without a level: a
 // rider there stays as high as it came. Such ground is kept twice, as the road below and as
 // the one above, and each picture uses the one its rider is on. s_high is one of the two.
 static s16 *s_low, *s_upper;
 static float s_between; // a rider above this is on the upper road
-static bool s_above[2], s_two;
+static PER_VIEW bool s_above[2];
+static bool s_two;
 enum { SPAN = 12, CLEAR = 16 };
 // The fortress and the factory are a road with nothing around it. There the picture is read
 // with a third thing at hand: for every place of the picture the ground that it shows, 0 for
@@ -109,6 +112,7 @@ enum { PLOT = 64, PLOTS = WORLD / PLOT, FAR_APART = 6 }; // the runs are kept by
 static int s_plot[PLOTS * PLOTS + 1];
 static u64 s_made_from;
 static bool s_made;
+static int s_makes;
 
 static inline float high(float x, float y) {
   if (x < 0 || y < 0 || x >= WORLD || y >= WORLD) return 0;
@@ -2194,8 +2198,8 @@ static inline bool elsewhere(float u, float v, float h) {
 typedef struct { bool on, there; float x, y, z; int facing; u16 pose; bool mirrored; } Rider; // on: to be drawn; there: in the race
 // The game works on the next picture while the PPU draws this one, so the riders are read
 // when it has finished: where they will be, where they are in this picture, and before it.
-static Rider s_next[RIDERS], s_now[RIDERS], s_before[RIDERS];
-static float s_back; // this picture lies so far back towards the previous frame, 0 to 1
+static PER_VIEW Rider s_next[RIDERS], s_now[RIDERS], s_before[RIDERS];
+static PER_VIEW float s_back; // this picture lies so far back towards the previous frame, 0 to 1
 
 // The drawings of a machine. The game names one by where its list of pieces is, at 7e:4000
 // and up, one machine after the other: a count, a byte for each piece that says whether it is
@@ -2348,7 +2352,7 @@ void chase_end_frame(void) {
 // it turns after it, and when the machine spins or slides the camera keeps looking where it
 // goes.
 typedef struct { bool set; float x, y, h, a; } Eye;
-static Eye s_eye[2], s_eye_before[2];
+static PER_VIEW Eye s_eye[2], s_eye_before[2];
 static const float k_follow = 0.22f, k_rise = 0.18f, k_astray = 1.2f, k_above = 8;
 
 static float around(float a) { // an angle, between half a turn back and half a turn on
@@ -2357,8 +2361,11 @@ static float around(float a) { // an angle, between half a turn back and half a 
   return a;
 }
 
+// Whose the view of player p of this machine is: in a party every machine has one, of a player of its own.
+static int own(int p) { return party_followed() ? party_followed() : p; }
+
 static void follow(int p) {
-  const Rider *r = &s_now[p], *was = &s_before[p];
+  const Rider *r = &s_now[own(p)], *was = &s_before[own(p)];
   Eye *e = &s_eye[p];
   s_eye_before[p] = *e;
   if (!r->there) return;
@@ -2381,8 +2388,8 @@ void chase_begin_frame(void) {
   for (int p = 0; p < 2; p++) follow(p);
 }
 
-static int s_ox[MAX_H], s_oy[MAX_H];
-static bool s_known[MAX_H];
+static PER_VIEW int s_ox[MAX_H], s_oy[MAX_H];
+static PER_VIEW bool s_known[MAX_H];
 void chase_line(int line) { s_known[line - 1] = wide_origin(0, line, &s_ox[line - 1], &s_oy[line - 1]); }
 
 // ---- the picture --------------------------------------------------------------------------------
@@ -2422,9 +2429,11 @@ static const float k_window = 22, k_before = 8, k_below = 12, k_rider = 16, k_ta
 enum { IN_FRONT = 6, BESIDE = 6 }; // a house is in the way from this far before the camera, and this near beside the line
 enum { SHADOW_TILE = 266, SHADOW_PALETTE = 6, DRIFTER = 4, DRIFT_A = 0x1ec, DRIFT_B = 0x1ee, PANEL = 3, OWN_TILES = 0xc0 };
 
-static u32 s_view[MAX_H][MAX_W];
-static float s_depth[MAX_H][MAX_W];
-static u32 s_rgb[256];
+static PER_VIEW u32 (*p_view)[MAX_H][MAX_W];
+#define s_view (*p_view)
+static PER_VIEW float (*p_depth)[MAX_H][MAX_W];
+#define s_depth (*p_depth)
+static PER_VIEW u32 s_rgb[256];
 
 static inline u32 mix(u32 c, u32 to, int part) { // part of 256
   u32 rb = (((c & 0xff00ff) * (u32)(256 - part) + (to & 0xff00ff) * (u32)part) >> 8) & 0xff00ff;
@@ -2681,7 +2690,7 @@ static const u8 k_obj_size[8][2][2] = {{{8, 8}, {16, 16}}, {{8, 8}, {32, 32}}, {
 typedef struct { s16 x, y, w, h; u16 tile; u8 attr, group; } Thing;
 
 static void things(const View *v) {
-  static Thing th[128];
+  static PER_VIEW Thing th[128];
   int n = 0;
   for (int i = 0; i < 128; i++) {
     const u8 *o = g.oam + i * 4;
@@ -2720,7 +2729,7 @@ static void things(const View *v) {
     int row = bottom < v->top + 1 ? v->top : bottom > v->bottom ? v->bottom - 1 : bottom - 1;
     float wx, wy, wh, mid = (left + right) * 0.5f;
     foot(mid + s_ox[row], (float)(s_oy[row] + bottom - row), &wx, &wy, &wh);
-    static u8 can[64 * 64];
+    static PER_VIEW u8 can[64 * 64];
     const Thing *t = &th[a];
     for (int y = 0; y < t->h; y++)
       for (int x = 0; x < t->w; x++) {
@@ -2744,8 +2753,8 @@ enum { CLEAR_OF_WALL = 36, CLEAR_AT_LEAST = 18, CLEAR_LAST = 6, CAMERA_REACH = 6
 static const float k_closest = 0.55f; // of the way it keeps
 static const float k_slide = 0.2f, k_hurry = 0.5f, k_round = TURN / 24;
 enum { ROUND_MOST = 9 };
-static float s_aside[2][2], s_turn[2]; // how far the camera has stepped aside of its place behind the rider, and how far round it has gone
-static u64 s_aside_at[2]; // the frame it was last asked for
+static PER_VIEW float s_aside[2][2], s_turn[2]; // how far the camera has stepped aside of its place behind the rider, and how far round it has gone
+static PER_VIEW u64 s_aside_at[2]; // the frame it was last asked for
 // Where the camera may be: over the ground, but not in the spikes of a fortress wall, which
 // the map has as ground of a kind of its own although they are in the wall.
 static bool room(int px, int py) {
@@ -2860,6 +2869,7 @@ static bool through(const View *v, float dx, float dy, float z, float fall, floa
 }
 
 static void view(int p, int width, int top, int bottom, bool half, int style) {
+  const int me = own(p);
   const Lens *lens = half ? &k_half : &k_whole;
   const Eye *now = &s_eye[p], *was = &s_eye_before[p];
   if (!now->set) return;
@@ -2915,14 +2925,13 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   v.lean = -(s_aside[p][0] * v.rx + s_aside[p][1] * v.ry);
   Rider rider[RIDERS];
   for (int k = 0; k < RIDERS; k++) rider[k] = between(k);
-  if (rider[p].z > s_between + CLEAR) s_above[p] = true;
-  if (rider[p].z < s_between - CLEAR) s_above[p] = false;
+  if (rider[me].z > s_between + CLEAR) s_above[p] = true;
+  if (rider[me].z < s_between - CLEAR) s_above[p] = false;
   s_high = s_two && s_above[p] ? s_upper : s_low;
 
   // The sky is as far as can be: each column of the view has the column of the ring it
   // looks at, each row the row as high over the horizon as it is in a whole view.
-  static u16 round[MAX_W];
-  if (s_sky_of != style) sky_paint(style);
+  static PER_VIEW u16 round[MAX_W];
   for (int x = 0; x < width; x++) {
     const float at = (a + atanf((x + 0.5f - v.half) / v.focal)) * (SKY_W / TURN);
     round[x] = (u16)(((int)floorf(at) % SKY_W + SKY_W) % SKY_W);
@@ -3047,10 +3056,10 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   }
   // The houses. One that stands between the camera and its rider is left out: its walls
   // would be all the picture shows. The roofs lie flat, each row of the picture one distance away.
-  static bool away[HOUSES];
+  static PER_VIEW bool away[HOUSES];
   for (int n = 0; n < s_houses; n++) {
     const House *o = &s_house[n];
-    const float rx = rider[p].x, ry = rider[p].y, back = v.back + IN_FRONT;
+    const float rx = rider[me].x, ry = rider[me].y, back = v.back + IN_FRONT;
     float in = 0, out = back; // how far behind the rider the line to the camera enters the house, and leaves it
     for (int axis = 0; axis < 2; axis++) {
       const float from = axis ? ry : rx, way = axis ? -v.fy : -v.fx, low = (axis ? o->y0 : o->x0) - BESIDE, top = (axis ? o->y1 : o->x1) + BESIDE;
@@ -3059,7 +3068,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
       if ((a < b ? a : b) > in) in = a < b ? a : b;
       if ((a > b ? a : b) < out) out = a > b ? a : b;
     }
-    away[n] = in < out && o->h > rider[p].z + v.up * in / v.back - BESIDE;
+    away[n] = in < out && o->h > rider[me].z + v.up * in / v.back - BESIDE;
     if (away[n] || v.h <= o->h + 1) continue;
     const u8 *roof = s_pixels_up + o->roof;
     const int wide = o->x1 - o->x0;
@@ -3133,7 +3142,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
       int rows = r->rows;
       if (r->low && r->low < rows) {
         if (behind) rows = r->low;
-        else if (za < v.back - k_before && (fabsf(r->dy) > fabsf(r->dx) ? (r->x - rider[p].x) * r->dy : (rider[p].y - r->y) * r->dx) < -k_touch) { // as wide as its rider looks from the camera
+        else if (za < v.back - k_before && (fabsf(r->dy) > fabsf(r->dx) ? (r->x - rider[me].x) * r->dy : (rider[me].y - r->y) * r->dx) < -k_touch) { // as wide as its rider looks from the camera
           const float off = beside * v.back / za;
           if (off < k_rider + k_taper) rows = off < k_rider ? r->low : r->low + (int)((rows - r->low) * (off - k_rider) / k_taper);
         }
@@ -3191,7 +3200,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     }
   }
   // The riders, each in the drawing that shows it from where the camera is.
-  static u8 can[CAN_H][CAN_W];
+  static PER_VIEW u8 can[CAN_H][CAN_W];
   const float looks = a * (256 / TURN) + AHEAD; // the way the camera looks, as the game counts it
   for (int k = 0; k < RIDERS; k++) {
     if (!rider[k].on) continue;
@@ -3211,23 +3220,38 @@ bool chase_apply(int width, int height) {
   int step = ram16(STEP);
   if (!wide_scene() || ram16(GAME) != RACING || step < FIRST_STEP || step > LAST_STEP || (g.bgmode & 7) != 1) return false;
   u64 from = signature();
-  if (!s_made || from != s_made_from) {
-    s_made = make();
-    s_made_from = from;
-    find_pixels();
-    find_lists();
-  }
+  int style = ram16(COURSE) / PER_STYLE;
+  if (style < 0 || style > STYLES) style = STYLES;
   const bool split = wide_split();
-  if (!s_made || !s_eye[0].set || (split && !s_eye[1].set)) return false; // no camera yet: the game's own picture
+  // The track is kept once for the views of all players, who are on the same one: the first
+  // who finds it out of date makes it, while nobody else looks at it.
+#define UP_TO_DATE (s_made && from == s_made_from && s_sky_of == style)
+  for (crew_read(); !UP_TO_DATE; crew_read()) {
+    crew_read_done();
+    crew_write();
+    if (!s_made || from != s_made_from) {
+      s_made = make();
+      s_made_from = from;
+      s_makes++;
+      find_pixels();
+      find_lists();
+    }
+    if (s_sky_of != style) sky_paint(style);
+    const bool made = s_made;
+    crew_write_done();
+    if (!made) return false;
+  }
+#undef UP_TO_DATE
+  if (!s_eye[0].set || (split && !s_eye[1].set)) { crew_read_done(); return false; } // no camera yet: the game's own picture
+  s_high = s_low;
   s_back = g_light_back;
-  static u8 lut[16][32];
+  static PER_VIEW u8 lut[16][32];
   if (!lut[15][31])
     for (int b = 0; b < 16; b++) for (int c = 0; c < 32; c++) lut[b][c] = (u8)(((c << 3 | c >> 2) * b + 7) / 15);
   const u8 *l = lut[g.inidisp & 15];
   for (int i = 0; i < 256; i++) s_rgb[i] = (u32)l[g.cgram[i] & 31] << 16 | (u32)l[g.cgram[i] >> 5 & 31] << 8 | l[g.cgram[i] >> 10 & 31];
-  int style = ram16(COURSE) / PER_STYLE;
-  if (style < 0 || style > STYLES) style = STYLES;
   for (int p = 0; p < (split ? 2 : 1); p++) view(p, width, p ? height / 2 : 0, split && !p ? height / 2 : height, split, style);
+  crew_read_done();
   // The panel stays where the game has it: its own layer, and the sprites in front of everything.
   for (int y = 0; y < height; y++)
     for (int x = 0; x < width; x++) {
@@ -3237,3 +3261,6 @@ bool chase_apply(int width, int height) {
     }
   return true;
 }
+
+int chase_makes(void) { return s_makes; }
+void chase_make_room(void) { MAKE_ROOM(p_view); MAKE_ROOM(p_depth); }
