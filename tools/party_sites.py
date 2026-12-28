@@ -54,6 +54,8 @@ HOOKS = {
     'FINALE': 0x82F3B2,  # the ending: X is the player who got more of that
     # the race
     'SETUP': 0x8380C3,   # after LDY players: how many riders the start of a race sets up as players
+    'CENTRE': (0x80BEB8, 0x80BD96),  # before the start: Z if the picture has glided to the first rider
+    'HEIGHT': 0x838205,  # A is how far down its picture rider Y / 2 is, from a table for two
     'PARTS': 0x838188,   # Y is the player whose bought parts the rider gets
     'BOUND': 0x83848A,   # after LDA players: how many riders the loop of the players takes
     'ALONE': 0x838495,   # BNE past the loop of the computer's riders: taken when no rider is left for it

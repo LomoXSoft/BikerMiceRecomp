@@ -2689,8 +2689,49 @@ static const u8 k_obj_size[8][2][2] = {{{8, 8}, {16, 16}}, {{8, 8}, {32, 32}}, {
                                        {{16, 16}, {64, 64}}, {{32, 32}, {64, 64}}, {{16, 32}, {32, 64}}, {{16, 32}, {32, 32}}};
 typedef struct { s16 x, y, w, h; u16 tile; u8 attr, group; } Thing;
 
+static void sprite(u8 *can, int stride, int w, int h, int first, int attr) { // as places in the palette
+  for (int y = 0; y < h; y++)
+    for (int x = 0; x < w; x++) {
+      int sx = attr & 0x40 ? w - 1 - x : x, sy = attr & 0x80 ? h - 1 - y : y, bit = 7 - (sx & 7);
+      int tile = ((first + (sy >> 3 << 4)) & 0xf0) | ((first + (sx >> 3)) & 0xf);
+      u32 at = ((u32)(g.obsel & 7) << 13) + (tile << 4) + (sy & 7);
+      if (first & 0x100) at += ((g.obsel >> 3 & 3) + 1) << 12;
+      u16 p = g.vram[at & 0x7fff], q = g.vram[(at + 8) & 0x7fff];
+      int c = (p >> bit & 1) | (p >> (8 + bit) & 1) << 1 | (q >> bit & 1) << 2 | (q >> (8 + bit) & 1) << 3;
+      can[y * stride + x] = c ? (u8)(128 + (attr >> 1 & 7) * 16 + c) : 0;
+    }
+}
+
+// The hand that shows before the start who is who: over the rider it points at, whether or
+// not the game's picture has got to it by then. It goes up and down as the game moves it.
+enum { HAND_KIND = 0x30, HAND_1 = 0x5278, HAND_2 = 0x527c, HAND_TILE = 0xc0, SIGN_1 = 0xc4, SIGN_2 = 0xe4, HAND_ATTR = 0x0c,
+       OBJECT_AT = 0xac0, OBJECTS_TO = 0x1790, HAND_RISE = 31, HAND_W = 32, HAND_H = 48, PANEL_ROWS = 22 };
+static u32 hand(int i) { // the i-th of them, or 0
+  for (u32 o = OBJECT_AT; o < OBJECTS_TO; o += RECORD)
+    if (ram16(o + 0x22) == HAND_KIND && (ram16(o) == HAND_1 || ram16(o) == HAND_2) && !i--) return o;
+  return 0;
+}
+static void hands(const View *v, const Rider *rider, const int *tall) {
+  static PER_VIEW u8 can[HAND_H * HAND_W];
+  u32 o;
+  for (int i = 0; (o = hand(i)) != 0; i++) {
+    const int k = (int)(ram16(o + 0x16) - BODY) / RECORD, second = ram16(o) == HAND_2;
+    if (k < 0 || k >= RIDERS || !rider[k].on || !tall[k] || !ram16(o + 0xa)) continue; // the last: not placed yet
+    memset(can, 0, sizeof can);
+    sprite(can + 16 * HAND_W, HAND_W, 32, 32, HAND_TILE, HAND_ATTR | (second ? 0x40 : 0));
+    sprite(can + (second ? 4 : 12), HAND_W, 16, 16, second ? SIGN_2 : SIGN_1, HAND_ATTR);
+    const float bob = (float)(s16)(ram16(o + HEIGHT) - ram16(ram16(o + 0x16) + HEIGHT)) - HAND_RISE;
+    float wz = rider[k].z + (float)tall[k] + bob;
+    const float z = (rider[k].x - v->x) * v->fx + (rider[k].y - v->y) * v->fy;
+    const float most = v->h - HAND_H - (v->top + PANEL_ROWS - v->horizon) * z / v->focal; // below the panel, in the low view of one of two
+    if (wz > most + bob) wz = most + bob;
+    billboard(v, can, HAND_W, HAND_W, HAND_H, HAND_W / 2, HAND_H, rider[k].x, rider[k].y, wz, k_reach);
+  }
+}
+
 static void things(const View *v) {
   static PER_VIEW Thing th[128];
+  const bool pointing = hand(0) != 0;
   int n = 0;
   for (int i = 0; i < 128; i++) {
     const u8 *o = g.oam + i * 4;
@@ -2704,6 +2745,7 @@ static void things(const View *v) {
     if ((y + size[1] / 2 < v->top) || (y + size[1] / 2 >= v->bottom) || !s_known[foot_row]) continue; // the other player's
     if ((o[3] >> 4 & 3) == PANEL || tile < OWN_TILES) continue;
     if (tile == SHADOW_TILE && (o[3] >> 1 & 7) == SHADOW_PALETTE) continue;
+    if (pointing && (tile == HAND_TILE || tile == SIGN_1 || tile == SIGN_2)) continue;
     if ((i == DRIFTER || i == DRIFTER + 1) && (tile == DRIFT_A || tile == DRIFT_B)) continue;
     th[n] = (Thing){(s16)x, (s16)y, size[0], size[1], (u16)tile, o[3], (u8)n};
     n++;
@@ -2731,16 +2773,7 @@ static void things(const View *v) {
     foot(mid + s_ox[row], (float)(s_oy[row] + bottom - row), &wx, &wy, &wh);
     static PER_VIEW u8 can[64 * 64];
     const Thing *t = &th[a];
-    for (int y = 0; y < t->h; y++)
-      for (int x = 0; x < t->w; x++) {
-        int sx = t->attr & 0x40 ? t->w - 1 - x : x, sy = t->attr & 0x80 ? t->h - 1 - y : y, bit = 7 - (sx & 7);
-        int tile = ((t->tile + (sy >> 3 << 4)) & 0xf0) | ((t->tile + (sx >> 3)) & 0xf);
-        u32 at = ((u32)(g.obsel & 7) << 13) + (tile << 4) + (sy & 7);
-        if (t->tile & 0x100) at += ((g.obsel >> 3 & 3) + 1) << 12;
-        u16 p = g.vram[at & 0x7fff], q = g.vram[(at + 8) & 0x7fff];
-        int c = (p >> bit & 1) | (p >> (8 + bit) & 1) << 1 | (q >> bit & 1) << 2 | (q >> (8 + bit) & 1) << 3;
-        can[y * 64 + x] = c ? (u8)(128 + (t->attr >> 1 & 7) * 16 + c) : 0;
-      }
+    sprite(can, 64, t->w, t->h, t->tile, t->attr);
     billboard(v, can, 64, t->w, t->h, (int)(mid - t->x), bottom - t->y, wx, wy, wh, 0);
   }
 }
@@ -3201,6 +3234,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   }
   // The riders, each in the drawing that shows it from where the camera is.
   static PER_VIEW u8 can[CAN_H][CAN_W];
+  int tall[RIDERS] = {0}; // how high above the road its drawing ends
   const float looks = a * (256 / TURN) + AHEAD; // the way the camera looks, as the game counts it
   for (int k = 0; k < RIDERS; k++) {
     if (!rider[k].on) continue;
@@ -3211,8 +3245,12 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     for (int i = 0; i < CAN_H * CAN_W; i++)
       if (can[0][i]) can[0][i] = (u8)(128 + k * 16 + can[0][i]);
     billboard(&v, can[0], CAN_W, CAN_W, CAN_H, AX, AY, rider[k].x, rider[k].y, rider[k].z, k_reach);
+    int blank = 0;
+    while (blank < AY * CAN_W && !can[0][blank]) blank++;
+    tall[k] = AY - blank / CAN_W;
   }
   things(&v);
+  hands(&v, rider, tall);
   s_high = s_low;
 }
 

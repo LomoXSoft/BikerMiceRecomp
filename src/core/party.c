@@ -64,12 +64,12 @@ enum {
   PHASE = NOTES, COUNTING, COUNT_ROW, CHOOSING, PAIR, READY, SEATED, EARNED, THROUGH, BEEP, ASK, // a byte each; ASK has two
   SHOWS = ASK + 2, AT = SHOWS + 2, TAKEN = AT + PARTY_MAX, CALLS = TAKEN + PARTY_MAX,    // of the rider choice
   LATCH = CALLS + PARTY_MAX, SEAT = LATCH + PARTY_MAX * 2,                               // words
-  NOTES_END = SEAT + PARTY_MAX * 2,
+  GLIDE = SEAT + PARTY_MAX * 2, NOTES_END = GLIDE + 2, // a word: the frames until every view is at its rider, + 1
   WORDS_KEPT = 0x1fb00, // the words of the title while the count is asked for
 };
 // PHASE: the game's own screens; a race; about to become screens for two each; these
 enum { NONE, SHARED, RACE, SPLIT, PAIRS };
-enum { FADING = 0x1f50 };
+enum { FADING = 0x1f50, HEIGHT_1 = 0x1be0 };
 enum { POINTS = 0xfe24, TROPHIES = 0xfe18 }; // of each player in the championship, two bytes: for the races of a round, and for the rounds
 enum { SHOP = 3, TRACK = 4, RACING = 6, LAST_RACING = 9, RESULTS = 10 }; // of STEP
 
@@ -235,32 +235,36 @@ static int next_free(int rider, int way) {
 static void show_choice(int p) { g.wram[SHOWS + (p & 1)] = (u8)(p + 1); g.wram[ASK + (p & 1)] = 1; }
 
 // "3P" to "6P": the game's P behind a digit, in the colour of each player. The rows of a digit are bits, the left one first.
-static void draw_labels(void) {
-  static const u8 k_shape[4][11] = {
+static void draw_label(u32 like, u32 to_tiles, int n) { // n: 0 for "2P", like: the tiles of "1P"
+  static const u8 k_shape[5][11] = {
+    {0x3f, 0x3f, 0x03, 0x03, 0x3f, 0x3f, 0x30, 0x30, 0x30, 0x3f, 0x3f},
     {0x3f, 0x3f, 0x03, 0x03, 0x1f, 0x1f, 0x03, 0x03, 0x03, 0x3f, 0x3f}, {0x33, 0x33, 0x33, 0x33, 0x3f, 0x3f, 0x03, 0x03, 0x03, 0x03, 0x03},
     {0x3f, 0x3f, 0x30, 0x30, 0x3f, 0x3f, 0x03, 0x03, 0x03, 0x3f, 0x3f}, {0x3f, 0x3f, 0x30, 0x30, 0x3f, 0x3f, 0x33, 0x33, 0x33, 0x3f, 0x3f}};
-  static const u8 k_colour[4] = {15, 13, 7, 10}; // yellow, orange, white, light blue; 1P is red and 2P blue
-  u32 bank = ((u32)(g.obsel & 7) << 13) + ((u32)((g.obsel >> 3 & 3) + 1) << 12), own = (u32)(g.obsel & 7) << 13;
-  for (int n = 0; n < 4; n++)
-    for (int part = 0; part < 4; part++) {
-      u32 from = own + (LABEL_1P + (part & 1) + (part >> 1) * 16) * 16, to = bank + ((LABELS & 0xff) + n * 2 + (part & 1) + (part >> 1) * 16) * 16;
-      for (int y = 0; y < 8; y++) {
-        int line[2] = {g.vram[(from + y) & 0x7fff], g.vram[(from + y + 8) & 0x7fff]};
-        if (!(part & 1)) { // the left half: a digit with a line around it
-          line[0] = line[1] = 0;
-          for (int x = 0; x < 8; x++) {
-            int row = y + (part >> 1) * 8, c = 0;
-            #define INK(i, j) ((i) >= 1 && (i) <= 6 && (j) >= 1 && (j) <= 11 && (k_shape[n][(j) - 1] >> (6 - (i)) & 1))
-            for (int j = -1; j <= 1 && !c; j++) for (int i = -1; i <= 1; i++) if (INK(x + i, row + j)) { c = 1; break; }
-            if (INK(x, row)) c = k_colour[n];
-            #undef INK
-            for (int b = 0; b < 4; b++) if (c >> b & 1) line[b >> 1] |= (b & 1 ? 0x8000 : 0x80) >> x;
-          }
+  static const u8 k_colour[5] = {9, 15, 13, 7, 10}; // blue, yellow, orange, white, light blue; 1P is red
+  for (int part = 0; part < 4; part++) {
+    u32 from = like + ((part & 1) + (part >> 1) * 16) * 16, to = to_tiles + ((part & 1) + (part >> 1) * 16) * 16;
+    for (int y = 0; y < 8; y++) {
+      int line[2] = {g.vram[(from + y) & 0x7fff], g.vram[(from + y + 8) & 0x7fff]};
+      if (!(part & 1)) { // the left half: a digit with a line around it
+        line[0] = line[1] = 0;
+        for (int x = 0; x < 8; x++) {
+          int row = y + (part >> 1) * 8, c = 0;
+          #define INK(i, j) ((i) >= 1 && (i) <= 6 && (j) >= 1 && (j) <= 11 && (k_shape[n][(j) - 1] >> (6 - (i)) & 1))
+          for (int j = -1; j <= 1 && !c; j++) for (int i = -1; i <= 1; i++) if (INK(x + i, row + j)) { c = 1; break; }
+          if (INK(x, row)) c = k_colour[n];
+          #undef INK
+          for (int b = 0; b < 4; b++) if (c >> b & 1) line[b >> 1] |= (b & 1 ? 0x8000 : 0x80) >> x;
         }
-        g.vram[(to + y) & 0x7fff] = (u16)line[0];
-        g.vram[(to + y + 8) & 0x7fff] = (u16)line[1];
       }
+      g.vram[(to + y) & 0x7fff] = (u16)line[0];
+      g.vram[(to + y + 8) & 0x7fff] = (u16)line[1];
     }
+  }
+}
+static u32 own_tiles(void) { return (u32)(g.obsel & 7) << 13; }
+static void draw_labels(void) {
+  u32 bank = own_tiles() + ((u32)((g.obsel >> 3 & 3) + 1) << 12);
+  for (int n = 1; n < 5; n++) draw_label(own_tiles() + LABEL_1P * 16, bank + ((LABELS & 0xff) + (n - 1) * 2) * 16, n);
 }
 
 static void begin_choice(void) {
@@ -495,6 +499,40 @@ void party_follow(int rider) {
 
 int party_followed(void) { return s_follow; }
 
+// ---- before the start of a race -------------------------------------------------------------
+// The picture sweeps over the track and then glides to the first rider, over whom a hand with
+// "1P" shows who that is. In every view it is the rider of its player, and their number. The
+// race starts when the picture has come to rest, which has to be at the same time in all of them.
+enum { GLIDE_X = 4, GLIDE_Y = 2, PICTURE = 0x1c10, SPEED = 0x1c14, START_HAND = 0x30, POINTS_AT = 0x16, OBJECTS_END = 0x1790 };
+static void aim(int p, int *x, int *y) { // where the picture is when rider p is in its middle, from where it is now
+  const u32 r = (u32)(RIDERS + p * RIDER);
+  *x = (s16)(ram16(r + 0xa) + ram16(r + 0xe) - 0x80 - ram16(PICTURE));
+  *y = (s16)(((0x700 + ram16(r + 0xe) - ram16(r + 0xa)) >> 1) - ram16(r + 0x14) - ram16(PICTURE + 2));
+}
+static void glide(void) {
+  int left = ram16(GLIDE), x, y;
+  if (!left) // the first frame of it: all views show the same still
+    for (int p = 0; p < g_party; p++) {
+      aim(p, &x, &y);
+      const int most = 2 + (abs(x) / GLIDE_X > abs(y) / GLIDE_Y ? abs(x) / GLIDE_X : abs(y) / GLIDE_Y);
+      if (most > left) left = most;
+    }
+  aim(s_follow, &x, &y);
+  if (left > 1) x /= left - 1, y /= left - 1, left--;
+  else x = y = 0;
+  set16(SPEED, x);
+  set16(SPEED + 2, y);
+  set16(GLIDE, left);
+  g.z = left > 1; // not equal: not there yet
+}
+static void own_hand(void) {
+  for (u32 o = HANDS_FROM; s_follow && o < OBJECTS_END; o += RIDER) {
+    if (ram16(o + OBJECT_KIND) != START_HAND || ram16(o + POINTS_AT) != RIDERS) continue;
+    set16(o + POINTS_AT, RIDERS + s_follow * RIDER);
+    draw_label(own_tiles() + LABEL_1P * 16, own_tiles() + LABEL_1P * 16, s_follow - 1);
+  }
+}
+
 bool party_hook(u32 pc) {
   int hook = 0;
   while (hook < HOOKS && k_hook[g_pal][hook] != pc) hook++;
@@ -520,9 +558,11 @@ bool party_hook(u32 pc) {
     case AWARD: g.x = (u16)((g_party - 1) * 2); return go(place(AWARD_LOOP));
     case FINALE: g.x = (u16)(best_player(TROPHIES, true) * 2); break;
     case SETUP:
-      if (!ram16(SLOT)) memset(g.wram + STORE, 0, SPAN - 2); // the first rider of a new race
+      if (!ram16(SLOT)) { memset(g.wram + STORE, 0, SPAN - 2); set16(GLIDE, 0); } // the first rider of a new race
       g.y = (u16)((g_party - 1) * 2);
       break;
+    case CENTRE: glide(); break;
+    case HEIGHT: if (g.y) g.a = (u16)ram16(HEIGHT_1); break; // that of the first player for all
     case BOUND: g.a = (u16)((g_party - 1) * 2); break;
     case PARTS: // from what the player owns; the address runs over into the next bank, where that is kept
       if (g.y < g_party * 2) g.y = (u16)(PURSE + g.y / 4 * OWNED_SPAN + OWN_PARTS - (OWNED + 0x38) + (g.y & 2));
@@ -550,6 +590,7 @@ void party_vblank(void) {
   u32 h = 2166136261u ^ g.wram[COUNT];
   s_held = 0;
   if (!party_racing()) return;
+  own_hand();
   for (int k = 0; k < 6; k++)
     for (int i = 8; i < 16; i++) h = (h ^ g.wram[RIDERS + k * RIDER + i]) * 16777619u; // where the rider is
   h ^= h >> 15;

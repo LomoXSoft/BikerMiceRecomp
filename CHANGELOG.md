@@ -27,6 +27,10 @@ Newest first. The version is in `VERSION`.
   time for, at an even pace; if there is none, the game keeps its speed without them.
 - With several views the sound keeps a larger reserve (80 ms instead of 50), so that a late picture does not leave a
   gap in the music, and the echo of replaced songs is that of the first view only.
+- The hand before the start of a race shows each player of a party their own bike, with their own number, 1P to 6P,
+  and each picture glides to that bike; it was the first player's in every view. Players 3 to 6 no longer lose their
+  bike off the edge of the picture right after the start.
+- Race view from behind: that hand is above the bike it points at. It stood beside it, for one and two players too.
 - New test `party_*`: six players from the title screen by way of the choice of the riders and the shop into a race,
   the recompiled code against the interpreter, and the machine of another player's view against the first one's.
   And `views_*`: the pictures of that race, at night and from behind, have to be the same whether the views are made at
