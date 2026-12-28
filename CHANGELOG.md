@@ -22,6 +22,8 @@ Newest first. The version is in `VERSION`.
   players 1 and 2; and the lighting, the night, the view from behind, smooth motion and the television styles in the
   views of a race. It is not for online play. A key or button does not save or load a state in a party: the
   settings menu does, and a state saved in the results or the shop begins again with the results.
+- With several views the sound keeps a larger reserve (80 ms instead of 50), so that a late picture does not leave a
+  gap in the music, and the echo of replaced songs is that of the first view only.
 - New test `party_*`: six players from the title screen by way of the choice of the riders and the shop into a race,
   the recompiled code against the interpreter, and the machine of another player's view against the first one's.
 

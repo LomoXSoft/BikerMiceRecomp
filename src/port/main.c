@@ -276,7 +276,7 @@ static void push_audio(bool mute) {
   static s16 out[MAX_FRAME_AUDIO * 2][2];
   int n = 3 + audio_read(in[3], MAX_FRAME_AUDIO); // three frames of history for the interpolator
   if (!s_audio) return;
-  const int target = OUT_RATE * 4 * 50 / 1000; // 50 ms
+  const int target = OUT_RATE * 4 / 1000 * (s_views ? 80 : 50); // ms; several views take longer to make, and not always the same
   int queued = (int)SDL_GetQueuedAudioSize(s_audio);
   double adjust = (double)(queued - target) / target * 0.005;
   double step = (double)AUDIO_RATE / OUT_RATE * (1 + SDL_clamp(adjust, -0.005, 0.005));

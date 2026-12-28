@@ -125,6 +125,7 @@ typedef struct {
   bool chase;           // the races are seen from behind the bike
   bool no_sprite_limit; // lift the 32 sprites / 34 tiles per line limits
   bool mute_song[256];  // songs left out of the sound output because the host plays a replacement
+  bool unheard;         // the frames being run are of a machine nobody listens to
 } SnesOptions;
 extern SnesOptions g_opt;
 

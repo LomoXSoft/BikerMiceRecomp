@@ -729,8 +729,8 @@ static void follow_up(PartyShow *show) {
 
 void party_frame(const u16 pad[PARTY_MAX], PartyShow *show) {
   if (s_count) {
-    static s16 drop[2048][2];
     s_machine[0] = g;
+    g_opt.unheard = true; // only the first machine is heard
     for (int k = 1; k < s_count; k++) {
       g = s_machine[k];
       feed(pad, k);
@@ -739,7 +739,7 @@ void party_frame(const u16 pad[PARTY_MAX], PartyShow *show) {
       s_machine[k] = g;
       if (show) show(k);
     }
-    while (audio_read(drop[0], 2048)) {} // only the first machine is heard
+    g_opt.unheard = false;
     g = s_machine[0];
   }
   feed(pad, 0);
