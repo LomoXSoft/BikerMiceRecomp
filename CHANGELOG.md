@@ -3,22 +3,27 @@
 Newest first. The version is in `VERSION`.
 
 ## Unreleased
-- Party race, experimental: three to six players in one race, each with a view of their own. *Party race* in the
-  settings, page Game, says how many; it counts from the next race of the one-player game. The game puts six riders
-  on every track and has code for two players: in a party the riders the computer would steer are steered by
-  players instead, and the game runs once more for every view, with the same buttons, so each player sees their
-  own bike, rank, laps and items. Four players get a quarter of the window each, five and six get three views
-  above and the rest below, and with three the first player's view is the large one. The race goes on until
-  every player is through; who is through rides on by the game's hand, as in a game for two.
+- A championship for three to six players, experimental. "2 PLAYERS" on the title screen is "MULTIPLAYER" now and
+  opens a list of 2 to 6 players. Two play the game as it always was. Three or more get what two have:
+  - Everybody chooses a rider at the same time, with a hand of their own on the screen; the fastest one gets the
+    rider. The two panels show the riders of whoever moved last, with their number beside them.
+  - Everybody has a shop, money, points and parts of their own. Shop and race results are shown for all at once, two
+    players to a screen as in the game for two, side by side; who is done reads "READY" until the others are.
+  - In a race each player has a view that follows their own bike, with their rank, laps and items, and their lap times
+    at the end. Four players get a quarter of the window each, five and six get three views above and the rest
+    below, and with three the first player's view is the large one. The race goes on until every player is
+    through; who is through rides on by the game's hand.
+  - After a round all go on if any player is among the first three, everyone who is gets the credit for it, and the
+    ending shows the player with the most.
 - Players 1 and 2 play with what the settings give them. Every further player needs a controller, dealt in the
-  order they were plugged in; up to eight controllers are seen now, not four.
-- What a party does not have yet: the further players ride the machines the game deals them and with the parts the
-  first player bought; lap times, points and prize money after the race are the first player's; the sound is
-  that of the first view; vibration is for players 1 and 2; and the views are plain pictures, without the lighting,
-  the night, the view from behind, smooth motion and the television styles. It is not for online play, and a key
-  or button does not save or load a state in a party: the settings menu does.
-- New test `party_*`: a race with six players, the recompiled code against the interpreter, and the machine of
-  another player's view against the first one's.
+  order they were plugged in; up to eight controllers are seen now, not four. If some are missing, a line says so.
+- What a party does not have yet: the battle race and practice; passwords for more than players 1 and 2, so a
+  saved state is the way to go on another day; the sound of more than the first view; vibration for more than
+  players 1 and 2; and the lighting, the night, the view from behind, smooth motion and the television styles in the
+  views of a race. It is not for online play. A key or button does not save or load a state in a party: the
+  settings menu does, and a state saved in the results or the shop begins again with the results.
+- New test `party_*`: six players from the title screen by way of the choice of the riders and the shop into a race,
+  the recompiled code against the interpreter, and the machine of another player's view against the first one's.
 
 ## 0.1.2 - in the air, from behind
 - Race view from behind: Throttle in the air was drawn from the side or from the front, as the game has him,

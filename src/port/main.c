@@ -33,7 +33,8 @@ static SDL_AudioDeviceID s_audio;
 static SDL_GameController *s_pads[MAX_PADS]; // as they were plugged in
 static SDL_GameController *s_pad[PARTY_MAX]; // the one of each player, if any
 static int s_layout[PARTY_MAX];              // the keys of each player: a layout of the keyboard, or -1
-static int s_views;                          // a party is racing: so many views, each a machine of its own; else 0
+static PartyLayout s_layout_now;              // a party has more pictures than one: a view for each player, or a screen for each two
+static int s_views;                          // so many; else 0
 static char s_dir[1024], s_ini[1100];
 static const RomInfo *s_info;
 static u8 *s_rom;
@@ -68,7 +69,7 @@ static void apply_aspect(void) {
   if (s_views && s_ren) { // each view of a party as wide as its place in the window, where the format allows it
     int ow, oh;
     SDL_GetRendererOutputSize(s_ren, &ow, &oh);
-    double place = s_views == 3 ? ow / 1.5 / oh : (double)(ow / (s_views > 4 ? 3 : 2)) / (oh / 2.0); // see view_place
+    double place = s_layout_now == PARTY_PAIRS ? (double)ow / s_views / oh : s_views == 3 ? ow / 1.5 / oh : (double)(ow / (s_views > 4 ? 3 : 2)) / (oh / 2.0); // see view_place
     int fits = (int)floor((224.0 * place / pixel_aspect() - SCREEN_W) / 2);
     extra = SDL_clamp(fits, 0, extra);
   }
@@ -186,21 +187,30 @@ static void draw_picture(const SDL_Rect *src, const SDL_Rect *dst) {
 static const char *s_shot; // tests: a file for the picture of the window, and after how many of them
 static int s_shot_in;
 
-// "P" and the number of a player, in a corner of their view.
-static void draw_tag(int x, int y, int dot, int player) {
-  static const u16 k_glyph[7] = {075744, 026227, 071747, 071717, 055711, 074717, 074757}; // P, 1 to 6: five rows of three
+// Small letters on black, for what the game has no words for: who a view belongs to, and who is ready.
+static void draw_word(int x, int y, int dot, const char *word) {
+  static const char k_letters[] = "P123456READY";
+  static const u16 k_glyph[] = {075744, 026227, 071747, 071717, 055711, 074717, 074757, 075765, 074647, 025755, 065556, 055222}; // five rows of three
+  int n = (int)strlen(word);
   SDL_SetRenderDrawColor(s_ren, 0, 0, 0, 255);
-  SDL_RenderFillRect(s_ren, &(SDL_Rect){x - dot, y - dot, 9 * dot, 7 * dot});
+  SDL_RenderFillRect(s_ren, &(SDL_Rect){x - dot, y - dot, (n * 4 + 1) * dot, 7 * dot});
   SDL_SetRenderDrawColor(s_ren, 255, 214, 64, 255);
-  for (int c = 0; c < 2; c++)
-    for (int j = 0; j < 5; j++)
-      for (int i = 0; i < 3; i++)
-        if (k_glyph[c ? player + 1 : 0] >> (14 - j * 3 - i) & 1) SDL_RenderFillRect(s_ren, &(SDL_Rect){x + (c * 4 + i) * dot, y + j * dot, dot, dot});
+  for (int c = 0; c < n; c++)
+    for (int b = 0; b < 15; b++)
+      if (k_glyph[strchr(k_letters, word[c]) - k_letters] >> (14 - b) & 1) SDL_RenderFillRect(s_ren, &(SDL_Rect){x + (c * 4 + b % 3) * dot, y + b / 3 * dot, dot, dot});
 }
+static void draw_tag(int x, int y, int dot, int player) { draw_word(x, y, dot, (char[]){'P', (char)('1' + player), 0}); }
 
 // Where the view of a player goes. Three: the first one large, the other two half its size
-// beside it. More: two rows, the first one full, the second in the middle below it.
+// beside it. More: two rows, the first one full, the second in the middle below it. The
+// screens for two players each: side by side.
 static SDL_Rect view_place(int k, int w, int h, int ow, int oh) {
+  if (s_layout_now == PARTY_PAIRS) {
+    double dw = w * pixel_aspect(), scale = SDL_min(ow / s_views / dw, (double)oh / h);
+    if (s_cfg.integer_scale && scale > 1) scale = floor(scale);
+    int tw = (int)lround(dw * scale), th = (int)lround(h * scale);
+    return (SDL_Rect){(ow - s_views * tw) / 2 + k * tw, (oh - th) / 2, tw, th};
+  }
   int cols = s_views == 3 ? 3 : s_views > 4 ? 3 : 2; // of the small size
   double dw = w * pixel_aspect(), scale = SDL_min(ow / cols / dw, oh / 2.0 / h);
   if (s_cfg.integer_scale && scale > 1) scale = floor(scale);
@@ -219,7 +229,9 @@ static void present_views(int w, int h, int ow, int oh) {
     SDL_Texture *t = k ? s_view_tex[k] : s_tex;
     SDL_SetTextureScaleMode(t, s_cfg.smooth == LOOK_SHARP ? SDL_ScaleModeNearest : SDL_ScaleModeLinear);
     SDL_RenderCopy(s_ren, t, &src, &dst);
-    draw_tag(dst.x + dst.w - 10 * dot, dst.y + dst.h - 8 * dot, dot, k);
+    if (s_layout_now == PARTY_VIEWS) draw_tag(dst.x + dst.w - 10 * dot, dst.y + dst.h - 8 * dot, dot, k);
+    else if (party_waits(k)) draw_word(dst.x + dst.w / 2 - 19 * dot, dst.y + dst.h / 2 - 5 * dot, 2 * dot, "READY");
+    else for (int p = k * 2; p < k * 2 + 2 && p < g_party; p++) draw_tag(dst.x + dst.w - 10 * dot, dst.y + (p & 1 ? dst.h - 8 * dot : 3 * dot), dot, p);
   }
 }
 
@@ -236,6 +248,8 @@ static void present(void) {
   SDL_RenderClear(s_ren);
   if (s_views) present_views(w, h, ow, oh);
   else draw_picture(&src, &dst);
+  for (int k = 0, dot = SDL_max(1, dst.h / 90); k < 2 && !s_views; k++) // the rider choice has two panels for all: whose are they now
+    if (party_panel(k) >= 0) draw_tag(k ? dst.x + dst.w - 10 * dot : dst.x + 3 * dot, dst.y + (k ? dst.h - 8 * dot : 3 * dot), dot, party_panel(k));
   present_menu(ow, oh);
   if (s_shot && s_shot_in && !--s_shot_in) { // a test wants to see what the window shows
     SDL_Surface *shot = SDL_CreateRGBSurfaceWithFormat(0, ow, oh, 32, SDL_PIXELFORMAT_ARGB8888);
@@ -361,7 +375,7 @@ static void pad_added(int index) {
       deal_devices();
       int p = PARTY_MAX;
       while (p && s_pad[p - 1] != s_pads[k]) p--;
-      if (p > 2 && s_cfg.party < p) p = 0; // dealt, but nobody plays there
+      if (p > 2 && g_party < p) p = 0; // dealt, but nobody plays there
       if (p) notify("Player %d: %s", p, SDL_GameControllerName(s_pads[k]));
       else notify("Controller %d: %s", k + 1, SDL_GameControllerName(s_pads[k]));
       return;
@@ -431,7 +445,7 @@ static bool save_state(const char *slot) {
   size_t n = snes_state_size();
   void *buf = malloc(n);
   if (!buf) return false;
-  snes_state_save(buf);
+  party_save(buf);
   FILE *f = fopen(tmp, "wb");
   bool ok = f && fwrite(buf, 1, n, f) == n;
   if (f) ok &= fclose(f) == 0;
@@ -448,7 +462,7 @@ static bool load_state(const char *slot) {
   size_t size = 0;
   void *buf = SDL_LoadFile(path, &size);
   bool ok = buf && snes_state_load(buf, size);
-  s_views = 0; // of the moment that was left: they are made anew
+  party_forget();
   rumble_forget();
   SDL_free(buf);
   return ok;
@@ -517,7 +531,7 @@ static void rewind_init(void) {
 }
 static void rewind_record(void) {
   if (!s_ring_len || ++s_ring_tick % REWIND_STEP) return;
-  snes_state_save(s_ring + s_ring_head * snes_state_size());
+  party_save(s_ring + s_ring_head * snes_state_size());
   s_ring_head = (s_ring_head + 1) % s_ring_len;
   if (s_ring_count < s_ring_len) s_ring_count++;
 }
@@ -525,7 +539,7 @@ static bool rewind_step(void) {
   if (!s_ring_count) return false;
   s_ring_head = (s_ring_head + s_ring_len - 1) % s_ring_len;
   s_ring_count--;
-  s_views = 0;
+  party_forget();
   return snes_state_load(s_ring + s_ring_head * snes_state_size(), snes_state_size());
 }
 
@@ -670,7 +684,6 @@ static void apply(MenuId id) {
     case M_MUSIC: play_riff(RIFF_PICK, s_cfg.volume * s_cfg.music_volume / 100); break;
     case M_BIND: case M_DEFAULTS: bind_inputs(); break;
     case M_DEVICE: rumble_stop(); deal_devices(); break;
-    case M_PARTY: party_set(s_cfg.party); break;
     case M_SAVE: case M_LOAD: {
       char slot[4] = {(char)('0' + s_slot), 0};
       bool shown = menu_is_open();
@@ -713,8 +726,8 @@ static void apply(MenuId id) {
 // accident: that is left to the menu.
 static void shortcut(MenuId id) {
   enum { SECOND_PLAYER = 0x90 };
-  if (!g.wram[SECOND_PLAYER] && !g.wram[SECOND_PLAYER + 1] && !s_views) { apply(id); return; }
-  snprintf(s_note, sizeof s_note, s_views ? "A party: use the options menu." : "Two players: use the options menu.");
+  if (!g.wram[SECOND_PLAYER] && !g.wram[SECOND_PLAYER + 1] && !g_party) { apply(id); return; }
+  snprintf(s_note, sizeof s_note, g_party ? "Several players: use the options menu." : "Two players: use the options menu.");
   s_note_until = SDL_GetTicks() + 2000;
 }
 
@@ -808,48 +821,50 @@ static bool net_run_frame(void) {
     notify("%s", s_note);
   }
   if (s != NET_CONNECTING && s != NET_RUNNING) { net_ended(s); return false; }
-  party_set(0); // online there are two
+  g_party_menu = 0; // online there are two
   if (s != NET_RUNNING || !net_advance(read_player(0))) return false;
   push_audio(false);
   return true;
 }
 
 // ---- party ----------------------------------------------------------------------------
-// Three to six players in one race: the game runs once for each view, with the same buttons
-// (see src/core/party.c), and the pictures are shown side by side. The machine in g is the
-// first player's; it is the one that is heard, saved and rewound.
-static Snes s_machine[PARTY_MAX]; // those of the other views; [0] keeps the first while they run
-static int s_mended;
-
+// Three to six players: src/core/party.c runs a machine for each picture. The machine in g is
+// the first player's; it is the one that is heard, saved and rewound.
 static void show_view(int k) {
   need_texture(&s_view_tex[k], MAX_W, MAX_H, SDL_TEXTUREACCESS_STREAMING);
   SDL_UpdateTexture(s_view_tex[k], NULL, g_fb, MAX_W * sizeof(u32));
 }
 
-// After a frame of the first machine: the views begin with a race of the party and end with it.
+static bool has_device(int p) { return s_pad[p] || s_layout[p] >= 0; }
+
+// The title just made it a party, or ended it; the pictures became more or fewer.
 static void follow_party(void) {
-  int views = party_racing() ? g_party : 0;
-  if (views == s_views) {
-    for (int k = 1; k < views; k++)
-      if (party_race(&s_machine[k]) != party_race(&g)) { s_machine[k] = g; party_redraw(&s_machine[k]); s_mended++; } // it starts again from the first one's race
-    return;
+  static int players;
+  if (g_party > players) {
+    int without = 0, last = 0;
+    for (int p = 0; p < g_party; p++) if (!has_device(p)) { without++; last = p + 1; }
+    if (without) {
+      snprintf(s_note, sizeof s_note, without > 1 ? "%d more controllers are needed." : "Player %d has no controller yet.", without > 1 ? without : last);
+      s_note_until = SDL_GetTicks() + 6000;
+    }
   }
-  bool change = !views != !s_views;
-  for (int k = s_views ? s_views : 1; k < views; k++) { s_machine[k] = g; party_redraw(&s_machine[k]); show_view(k); }
+  players = g_party;
+  PartyLayout layout = party_layout();
+  int views = layout == PARTY_WHOLE ? 0 : party_pictures();
+  if (layout == s_layout_now && views == s_views) return;
+  s_layout_now = layout;
   s_views = views;
-  if (change) { apply_aspect(); apply(M_OVERHAUL); }
+  apply_aspect();
+  apply(M_OVERHAUL);
 }
 
 static u16 s_test_pads[PARTY_MAX]; // tests: buttons held by players who are not there
-static int s_test_party = -1;      // and how many there are, whatever the settings say
 static u32 s_test_frame;
 static u64 s_test_ticks;           // spent on the frames of the game
-static int party_wish(void) { return s_test_party >= 0 ? s_test_party : s_cfg.party; }
 
 static void run_frame(bool mute) {
-  static s16 drop[MAX_FRAME_AUDIO][2];
   u16 pad[PARTY_MAX];
-  party_set(party_wish());
+  g_party_menu = 1;
   for (int p = 0; p < PARTY_MAX; p++) {
     pad[p] = p < 2 || g_party ? read_player(p) : 0;
     if (s_test_pads[p] == 0xffff) { // speeding up, and now and then something else at random
@@ -860,24 +875,7 @@ static void run_frame(bool mute) {
   }
   u64 began = SDL_GetPerformanceCounter();
   s_test_frame++;
-  snes_set_input(0, pad[0]);
-  snes_set_input(1, pad[1]);
-  if (s_views) {
-    s_machine[0] = g;
-    for (int k = 1; k < s_views; k++) {
-      g = s_machine[k];
-      for (int p = 2; p < PARTY_MAX; p++) party_pad(p, pad[p]);
-      party_follow(k);
-      snes_run_frame();
-      s_machine[k] = g;
-      show_view(k);
-    }
-    while (audio_read(drop[0], MAX_FRAME_AUDIO)) {} // only the first machine is heard
-    g = s_machine[0];
-  }
-  for (int p = 2; p < PARTY_MAX; p++) party_pad(p, pad[p]);
-  party_follow(0);
-  snes_run_frame();
+  party_frame(pad, show_view);
   push_audio(mute);
   follow_party();
   s_test_ticks += SDL_GetPerformanceCounter() - began;
@@ -923,12 +921,11 @@ int main(int argc, char **argv) {
   const char *join = NULL;
   bool host = false;
   int test_frames = 0; // run this many frames and exit; used to smoke test the frontend
-  const char *test_state = NULL; // with it: a state to start from, players of a party, buttons they hold, a picture of the last frame
+  const char *test_state = NULL; // with it: a state to start from, buttons the players hold, a picture of the last frame
   const char *test_aspect = NULL; // and a format of the window; the settings file is then left as it is
   for (int i = 1; i < argc; i++) {
     if (!strcmp(argv[i], "--test-frames") && i + 1 < argc) test_frames = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--test-state") && i + 1 < argc) test_state = argv[++i];
-    else if (!strcmp(argv[i], "--test-party") && i + 1 < argc) s_test_party = atoi(argv[++i]);
     else if (!strcmp(argv[i], "--test-pads") && i + 1 < argc) sscanf(argv[++i], "%hx,%hx,%hx,%hx,%hx,%hx", &s_test_pads[0], &s_test_pads[1], &s_test_pads[2], &s_test_pads[3], &s_test_pads[4], &s_test_pads[5]);
     else if (!strcmp(argv[i], "--test-shot") && i + 1 < argc) s_shot = argv[++i];
     else if (!strcmp(argv[i], "--test-aspect") && i + 1 < argc) test_aspect = argv[++i];
@@ -963,8 +960,6 @@ int main(int argc, char **argv) {
   snes_init(s_rom, size, s_info->pal);
   exec_init(image);
   party_configure(s_rom);
-  if (!test_frames) s_test_party = -1;
-  party_set(party_wish());
   if (test_frames && test_state) {
     size_t n = 0;
     void *state = SDL_LoadFile(test_state, &n);
@@ -1111,8 +1106,8 @@ int main(int argc, char **argv) {
     present();
     if (test_frames && ++shown >= test_frames) s_quit = true;
   }
-  if (test_frames && s_test_party >= 0)
-    fprintf(stderr, "party of %d: %d views at the end, %d mended, %.2f ms a frame\n", g_party, s_views, s_mended,
+  if (test_frames && g_party)
+    fprintf(stderr, "party of %d: %d pictures at the end, %d mended, %.2f ms a frame\n", g_party, party_pictures(), party_mended(),
             1000.0 * s_test_ticks / SDL_GetPerformanceFrequency() / (s_test_frame ? s_test_frame : 1));
   if (s_net) net_finish();
   upnp_close(true); // the router gets its port back before we go

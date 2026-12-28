@@ -19,7 +19,6 @@ typedef struct {
   bool overhaul;        // every change to the game's look: the new artwork, the lights that light
   int smooth;           // LOOK_* in looks.h; the name is from when it was a switch
   int player1_device, player2_device; // DEVICE_*: what each player plays with
-  int party;            // 3 to 6: so many players in a race of the game for one, each with a view; else the game as it is
   int window_scale, volume, music_volume, net_port, net_delay, display_rate, rewind_seconds, fast_forward;
   char key[2][BIND_COUNT][32]; // SDL key names; the second layout is for two players on one keyboard. DO_* are in the first only.
   char pad[BIND_COUNT][32];    // SDL game controller button names

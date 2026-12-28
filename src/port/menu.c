@@ -5,7 +5,7 @@
 #include <string.h>
 #include "font.h"
 
-typedef enum { K_BOOL, K_INT, K_ASPECT, K_LOOK, K_SLOT, K_DEVICE, K_BIND, K_PLAYER, K_PARTY, K_ACTION, K_TEXT, K_LESSON } Kind;
+typedef enum { K_BOOL, K_INT, K_ASPECT, K_LOOK, K_SLOT, K_DEVICE, K_BIND, K_PLAYER, K_ACTION, K_TEXT, K_LESSON } Kind;
 typedef struct {
   MenuId id;
   Kind kind;
@@ -62,7 +62,6 @@ static const Item k_game[] = {
   OTHER(M_CONTINUE, K_ACTION, "Back to the game", "Crank it up and ride."),
   OTHER(M_SAVE, K_SLOT, "Save state", NULL),
   OTHER(M_LOAD, K_SLOT, "Load state", NULL),
-  OTHER(M_PARTY, K_PARTY, "Party race", NULL),
   SWITCH(M_RUMBLE, rumble, "Vibration", "Off", "On", "Crashes, hits, turbos and rough ground\nshake the controller."),
   SWITCH(M_RESUME, auto_resume, "Continue at next start", "Off", "On", "Saves when you quit and goes on from there."),
   SWITCH(M_HINT, menu_hint, "Hint at the start", "Off", "On", "How to open this menu, for a few seconds."),
@@ -146,7 +145,7 @@ static bool locked(const Item *it) {
     case M_WINDOW: return s_host.cfg->fullscreen;
     case M_NIGHT: return !s_host.cfg->overhaul;
     case M_ASPECT: case M_PIXELS: case M_SPRITES: case M_SAVE: case M_LOAD: case M_RESET:
-    case M_HOST: case M_JOIN: case M_ADDRESS: case M_DELAY: case M_UPNP: case M_PARTY: return s_online != ONLINE_NOT;
+    case M_HOST: case M_JOIN: case M_ADDRESS: case M_DELAY: case M_UPNP: return s_online != ONLINE_NOT;
     case M_COPY: return s_online != ONLINE_WAITING;
     case M_LEAVE: return s_online == ONLINE_NOT;
     default: return false;
@@ -357,12 +356,6 @@ static void change(const Item *it, int dir, bool around) {
     case K_LOOK: s_host.cfg->smooth = step_to(s_host.cfg->smooth, dir, 0, LOOKS - 1, 1, true); break;
     case K_SLOT: *s_host.slot = step_to(*s_host.slot, dir, 0, 9, 1, true); return;
     case K_PLAYER: s_player ^= 1; return;
-    case K_PARTY: { // off, then three to six
-      int n = s_host.cfg->party < 3 || s_host.cfg->party > 6 ? 2 : s_host.cfg->party;
-      n = step_to(n, dir, 2, 6, 1, true);
-      s_host.cfg->party = n < 3 ? 0 : n;
-      break;
-    }
     case K_DEVICE: {
       int *device = s_player ? &s_host.cfg->player2_device : &s_host.cfg->player1_device, pads = 2; // two are always offered
       for (int k = pads; k < MAX_PADS; k++) if (s_host.controller(k)) pads = k + 1;
@@ -680,10 +673,6 @@ static const char *value_of(const Item *it, char *buf, size_t n) {
     case K_LOOK: return g_look_names[s_host.cfg->smooth];
     case K_SLOT: snprintf(buf, n, "Slot %d%s", *s_host.slot, s_host.slot_info(*s_host.slot)->used ? "" : ", empty"); return buf;
     case K_PLAYER: return s_player ? "Player 2" : "Player 1";
-    case K_PARTY:
-      if (s_host.cfg->party < 3 || s_host.cfg->party > 6) return "Off";
-      snprintf(buf, n, "%d players", s_host.cfg->party);
-      return buf;
     case K_DEVICE: {
       int device = s_player ? s_host.cfg->player2_device : s_host.cfg->player1_device;
       if (device < DEVICE_PAD) return device == DEVICE_AUTO ? "Automatic" : "Keyboard";
@@ -869,12 +858,6 @@ void menu_draw(Uint32 *argb) {
   else if (s_typing) snprintf(help, sizeof help, "%s", s_by_pad ? "Up, down: change   Right: add   Left: delete" : "Type it, or paste it with Ctrl+V.");
   else if (it->kind == K_LOOK) snprintf(help, sizeof help, "%s", k_look_help[s_host.cfg->smooth]);
   else if (it->kind == K_DEVICE) s_host.plays_with(s_player, help, sizeof help);
-  else if (it->kind == K_PARTY) {
-    int pads = 0;
-    for (int k = 0; k < MAX_PADS; k++) pads += s_host.controller(k) != NULL;
-    if (s_host.cfg->party < 3) snprintf(help, sizeof help, "Three to six players in a race of the\none-player game, each with a view.");
-    else snprintf(help, sizeof help, "From the next race of the one-player game.\nPlayers 3 and up need a controller: %d found.", pads);
-  }
   else if (slot) {
     const MenuSlot *s = s_host.slot_info(*s_host.slot);
     if (s->used) snprintf(help, sizeof help, "Saved on %s\n%s", s->when, it->id == M_SAVE ? "Saving here replaces it." : "Left and right choose the slot.");

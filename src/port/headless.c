@@ -26,10 +26,35 @@ static u16 pad_at(const char *q, int frame) {
   return pad;
 }
 
+// The picture that was asked for is ready, and its machine is the one in g.
+static int s_picture;
+static bool s_hashing;
+static u32 s_hash, s_race;
+static const char *s_path;
+static double s_tween;
+static void shown(int k) {
+  if (k != s_picture) return;
+  if (s_hashing) {
+    u32 h = hash(&g.a, 14, 2166136261u);
+    h = hash(&g.clk, sizeof g.clk, h); h = hash(g.wram, sizeof g.wram, h); h = hash(g.vram, sizeof g.vram, h);
+    h = hash(g.cgram, sizeof g.cgram, h); h = hash(g.oam, sizeof g.oam, h); h = hash(g.apu.ram, sizeof g.apu.ram, h);
+    s_hash = hash(g_fb, sizeof g_fb, h);
+    s_race = party_race(&g);
+  }
+  if (s_tween >= 0) ppu_interpolate(s_tween); // after hashing: must not influence the machine
+  if (s_path) {
+    int w = SCREEN_W + 2 * g_opt.extra, h = ppu_height();
+    FILE *o = fopen(s_path, "wb");
+    fprintf(o, "P6 %d %d 255\n", w, h);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { u32 c = g_fb[y][x]; fputc(c >> 16 & 255, o); fputc(c >> 8 & 255, o); fputc(c & 255, o); }
+    fclose(o);
+  }
+}
+
 int main(int argc, char **argv) {
   const char *rom_path = NULL, *cov = NULL, *shots = NULL, *script[2] = {"", ""}, *pcm = NULL, *wram = NULL;
   int frames = 600, every = 0, hash_every = 0;
-  int extra = 0, party = 0, follow = 0;
+  int extra = 0;
   double tween = -1;
   bool interp = false, stats = false;
   for (int i = 1; i < argc; i++) {
@@ -44,8 +69,8 @@ int main(int argc, char **argv) {
     else if (OPT("--pcm")) pcm = argv[++i];
     else if (OPT("--wram")) wram = argv[++i];
     else if (OPT("--extra")) extra = atoi(argv[++i]);
-    else if (OPT("--party")) party = atoi(argv[++i]);   // so many players in the races of the game for one
-    else if (OPT("--follow")) follow = atoi(argv[++i]); // whose view it is
+    else if (!strcmp(argv[i], "--multiplayer")) g_party_menu = 1; // the title offers it; in a party the others do as the first, a little later
+    else if (OPT("--picture")) s_picture = atoi(argv[++i]); // of a party: hashes and shots are of this one
     else if (!strcmp(argv[i], "--no-sprite-limit")) g_opt.no_sprite_limit = true;
     else if (!strcmp(argv[i], "--new-art")) g_opt.new_art = true;
     else if (!strcmp(argv[i], "--lights")) g_opt.lights = true;
@@ -69,32 +94,21 @@ int main(int argc, char **argv) {
   if (!interp && !image) { fprintf(stderr, "this build has no recompiled code for %s\n", info->name); return 1; }
   exec_init(image);
   party_configure(rom);
-  party_set(party);
   FILE *au = pcm ? fopen(pcm, "wb") : NULL;
   char path[1024];
   for (int n = 0; n < frames; n++) {
-    for (int p = 0; p < 2; p++) snes_set_input(p, pad_at(script[p], n));
-    for (int p = 2; p < PARTY_MAX; p++) party_pad(p, pad_at(script[0], n - 9 * p)); // the others do as the first, a little later
-    party_follow(follow);
-    snes_run_frame();
+    u16 pad[PARTY_MAX];
+    for (int p = 0; p < PARTY_MAX; p++) pad[p] = p && g_party && !(p < 2 && *script[p]) ? pad_at(script[0], n - 9 * p) : p < 2 ? pad_at(script[p], n) : 0;
+    s_hashing = hash_every && n % hash_every == hash_every - 1;
+    s_path = NULL;
+    if (shots && every && n % every == every - 1) { snprintf(path, sizeof path, "%s_%05d.ppm", shots, n + 1); s_path = path; }
+    s_tween = tween;
+    party_frame(pad, shown);
+    if (s_picture == 0 || party_pictures() == 1) shown(s_picture);
     s16 buf[2048 * 2];
     for (int k; (k = audio_read(buf, 2048)) > 0;) if (au) fwrite(buf, 4, k, au);
-    if (hash_every && n % hash_every == hash_every - 1) {
-      u32 h = hash(&g.a, 14, 2166136261u);
-      h = hash(&g.clk, sizeof g.clk, h); h = hash(g.wram, sizeof g.wram, h); h = hash(g.vram, sizeof g.vram, h);
-      h = hash(g.cgram, sizeof g.cgram, h); h = hash(g.oam, sizeof g.oam, h); h = hash(g.apu.ram, sizeof g.apu.ram, h);
-      if (party) printf("%d %08x %08x %d\n", n + 1, hash(g_fb, sizeof g_fb, h), party_race(&g), party_racing() ? g_party : 0);
-      else printf("%d %08x\n", n + 1, hash(g_fb, sizeof g_fb, h));
-    }
-    if (tween >= 0) ppu_interpolate(tween); // after hashing: must not influence the machine
-    if (shots && every && n % every == every - 1) {
-      int w = SCREEN_W + 2 * g_opt.extra, h = ppu_height();
-      snprintf(path, sizeof path, "%s_%05d.ppm", shots, n + 1);
-      FILE *o = fopen(path, "wb");
-      fprintf(o, "P6 %d %d 255\n", w, h);
-      for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { u32 c = g_fb[y][x]; fputc(c >> 16 & 255, o); fputc(c >> 8 & 255, o); fputc(c & 255, o); }
-      fclose(o);
-    }
+    if (s_hashing && g_party_menu) printf("%d %08x %08x %d\n", n + 1, s_hash, s_race, party_layout() == PARTY_WHOLE ? 0 : party_pictures() + 10 * party_layout());
+    else if (s_hashing) printf("%d %08x\n", n + 1, s_hash);
   }
   if (au) fclose(au);
   if (wram) { FILE *o = fopen(wram, "wb"); fwrite(g.wram, 1, sizeof g.wram, o); fclose(o); }

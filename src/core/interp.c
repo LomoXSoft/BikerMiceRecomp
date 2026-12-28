@@ -117,7 +117,10 @@ static void exec_one(void) {
 
 void interp_step(void) {
   if (g_coverage && !g.e) g_coverage[(u32)g.pb << 16 | g.pc] |= 1 << (g.fm << 1 | g.fx);
-  if (UNLIKELY(g_party | g_party_wish)) party_hook((u32)g.pb << 16 | g.pc);
+  if (UNLIKELY(g_party | g_party_menu) && party_hook((u32)g.pb << 16 | g.pc)) {
+    if ((g.clk >= g.next_ev) | g.int_poll) snes_sync(g.pc);
+    return;
+  }
   exec_one();
   g_interp_steps++;
   if ((g.clk >= g.next_ev) | g.int_poll) snes_sync(g.pc);

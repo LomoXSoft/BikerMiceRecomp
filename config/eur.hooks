@@ -1,8 +1,23 @@
-# Party: where src/core/party.c changes a count or a number of players the game has in a register.
+# Party: where src/core/party.c looks at the game, changes it or goes on elsewhere.
+80dcdc
+80dd2b
+80dd3f
+80ddcc
+80d28d
+80d382
+84933c
+80d340
+80bc85
+80936e
+80c087
+82c1fc
+80c1e8
+82f3b2
 8380c3
 838188
 83848a
 838495
 839d22
 83c285
+829c81
 80bffe
