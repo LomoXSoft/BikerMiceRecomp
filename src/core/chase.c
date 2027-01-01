@@ -135,9 +135,12 @@ static u64 s_made_from;
 static bool s_made;
 static int s_makes;
 
-static inline float high(float x, float y) {
+static inline float height_at(const s16 *heights, float x, float y) {
   if (x < 0 || y < 0 || x >= WORLD || y >= WORLD) return s_base ? BASE_FLOOR : 0;
-  return s_high[(int)y * WORLD + (int)x] * 0.5f;
+  return heights[(int)y * WORLD + (int)x] * 0.5f;
+}
+static inline float high(float x, float y) {
+  return height_at(s_high, x, y);
 }
 static inline int ground(float u, float v) { // the colour of the ground at a place of the picture
   if (u < 0 || v < 0 || u >= PIC_W || v >= PIC_H) return -1;
@@ -5989,6 +5992,8 @@ static PER_VIEW u32 (*p_view)[MAX_H][MAX_W];
 #define s_view (*p_view)
 static PER_VIEW float (*p_depth)[MAX_H][MAX_W];
 #define s_depth (*p_depth)
+static PER_VIEW u16 (*p_surface)[MAX_H][MAX_W];
+#define s_surface (*p_surface)
 static PER_VIEW u32 s_rgb[256];
 
 static inline u32 mix(u32 c, u32 to, int part) { // part of 256
@@ -6004,6 +6009,7 @@ static inline u32 mix(u32 c, u32 to, int part) { // part of 256
 enum { SKY_W = 1280, SKY_H = 96 }; // all the way round, and from the horizon up: one pixel a pixel of the whole view
 static u32 s_sky[SKY_H][SKY_W];
 static int s_sky_of = -1;
+static bool s_moon;
 static inline u32 sky_hash(u32 n) {
   n ^= n >> 16, n *= 0x7feb352du, n ^= n >> 15, n *= 0x846ca68bu, n ^= n >> 16;
   return n;
@@ -6043,10 +6049,18 @@ static const Sky k_skies[STYLES + 1] = {
   {0x0c0c14, {0x54506c, 0x403c54, 0x2a2838}, 120, 8, 64, 14, 6, 50, 0, {0, 0, 0}, {0, 0, 0}, 0xb05868, 0x22222c, 0x12121a, 520, 2, 40, 90},         // factory: smoke, a glow, chimneys
   {0x34508c, {0xf4f4fc, 0xd4d8ec, 0xa4acd0}, 70, 40, 78, 12, 7, 120, 110, {32, 24, 0}, {16, 9, 0}, 0xfffce8, 0x6c7498, 0x4c5478, 300, 54, 6, 0},
 };
-static void sky_paint(int style) {
+static void sky_paint(int style, bool night) {
   static s16 far[SKY_W], near[SKY_W], lamp[SKY_W]; // how high each column of the horizon stands; a light on top of it
-  const Sky *o = &k_skies[style];
-  const u32 haze = k_sky[style][1], seed = 0x5eed + (u32)style * 7919;
+  Sky sky = k_skies[style];
+  const Sky *o = &sky;
+  if (night && style != FORTRESS && style != FACTORY) {
+    sky.top = 0x080c28;
+    sky.cloud[0] = 0x545c88, sky.cloud[1] = 0x343e68, sky.cloud[2] = 0x252c54;
+    sky.far = 0x242a50, sky.near = 0x101634;
+    sky.stars = 240, sky.light = 0xfff4d0, sky.light_wide = 7, sky.light_up = 48;
+    sky.heaps /= 2;
+  }
+  const u32 haze = night ? lights_horizon(k_sky[style][1]) : k_sky[style][1], seed = 0x5eed + (u32)style * 7919;
   memset(lamp, 0, sizeof lamp);
   for (int c = 0; c < SKY_W; c++) far[c] = near[c] = 0;
   switch (style) {
@@ -6175,7 +6189,7 @@ static void sky_paint(int style) {
       if (style != 0 && style != 5) { s_sky[row][c] = sky_colour(colour); continue; }
       if (row < near[c] && row > 0 && row < near[c] - 1) { // windows, a few of them
         const u32 h = sky_hash(seed + 71 + (u32)(c / 2) * 131 + (u32)(row / 2) * 733);
-        if (h % 23 == 0 && (c & 1) && (row & 1)) colour = mix(colour, 0x2c3458, 120);
+        if (h % 23 == 0 && (c & 1) && (row & 1)) colour = mix(colour, night ? 0xffcb70 : 0x2c3458, 120);
       }
       s_sky[row][c] = sky_colour(colour);
     }
@@ -6192,6 +6206,7 @@ static void sky_paint(int style) {
     }
   }
   s_sky_of = style;
+  s_moon = night;
 }
 
 static inline int hazy(float z) { // how much of something so far away is haze, of 256
@@ -6203,6 +6218,9 @@ typedef struct {
   float x, y, h, fx, fy, rx, ry, focal, half, back, up, lean; // lean: how far to the right of its middle the camera has its rider
   int top, bottom, width, horizon;
   u32 haze;
+  const u32 *palette;
+  const s16 *heights;
+  bool first_city;
 } View;
 
 // Intersect the view rays with the two sloping planes. The ridge
@@ -6247,6 +6265,7 @@ static void draw_thatch(const View *v, const House *o) {
         if (pitch > 0 || height < 0) colour = mix(colour, 0, SIDE_SHADE);
         s_view[row][col] = mix(colour, v->haze, hazy(z));
         s_depth[row][col] = z;
+        if (g_opt.lights) s_surface[row][col] = 0;
       }
     }
   }
@@ -6307,6 +6326,7 @@ static void draw_arch(const View *v, const Arch *arch) {
       }
       s_view[y][i] = mix(mix(s_rgb[colour], 0, shade), v->haze, hazy(z));
       s_depth[y][i] = z;
+      if (g_opt.lights) s_surface[y][i] = 0;
     }
   }
 }
@@ -6317,7 +6337,7 @@ static u32 ceiling_brick(const View *v, int x, int y, float z, float step, int h
   const bool joint = !(y & 15) || !((x + (y & 16)) & 31);
   // Fade the joints once a course of bricks is less than a row tall.
   const int strength = joint ? (int)fminf(224, 24000 / (z * step)) : 0;
-  const u32 c = mix(s_rgb[50], s_rgb[49], strength);
+  const u32 c = mix(v->palette[50], v->palette[49], strength);
   return mix(mix(c, 0, 84), v->haze, haze);
 }
 
@@ -6330,6 +6350,7 @@ static void sewer_ceiling(const View *v, int row) {
     const int x = (int)(v->x + z * v->fx + side * v->rx), y = (int)(v->y + z * v->fy + side * v->ry);
     s_view[row][i] = ceiling_brick(v, x, y, z, step, haze);
     s_depth[row][i] = z;
+    if (g_opt.lights) s_surface[row][i] = 0;
   }
 }
 
@@ -6441,6 +6462,7 @@ static void draw_base_pipes(const View *v) {
         if (z >= s_depth[row][col]) continue;
         s_view[row][col] = mix(s_rgb[colour], v->haze, hazy(z));
         s_depth[row][col] = z;
+        if (g_opt.lights) s_surface[row][col] = 0;
       }
     }
   }
@@ -6499,6 +6521,7 @@ static void draw_pickets(const View *v) {
                           s_timber[h < TIMBER_H ? h : TIMBER_H - 1][col_in_post];
           s_view[row][col] = mix(s_rgb[ink], v->haze, hazy(z));
           s_depth[row][col] = z;
+          if (g_opt.lights) s_surface[row][col] = 0;
           continue;
         }
         const bool green = ((h + 8 - p->band) & 8) != 0;
@@ -6511,6 +6534,7 @@ static void draw_pickets(const View *v) {
         if (blend) colour = mix(colour, distant[green], blend);
         s_view[row][col] = mix(colour, v->haze, hazy(z));
         s_depth[row][col] = z;
+        if (g_opt.lights) s_surface[row][col] = 0;
       }
     }
   }
@@ -6554,6 +6578,7 @@ static void rail_box(const View *v, int col, float along, float across, float ds
     if (!colour) continue;
     s_view[y][col] = mix(s_rgb[colour], v->haze, hazy(z));
     s_depth[y][col] = z;
+    if (g_opt.lights) s_surface[y][col] = 0;
   }
 }
 
@@ -6576,6 +6601,7 @@ static void sunset_ramp_ceiling(const View *v) {
       const int c = s_fascia[y & (PANEL_W - 1)][(x & 15) + 8];
       s_view[row][col] = mix(mix(s_rgb[c], 0, 88), v->haze, hazy(z));
       s_depth[row][col] = z;
+      if (g_opt.lights) s_surface[row][col] = 0;
     }
   }
 }
@@ -6599,6 +6625,7 @@ static void bridge_ceiling(const View *v) {
       const int c = s_fascia[py & (PANEL_W - 1)][(px & 15) + 8];
       s_view[row][col] = mix(mix(s_rgb[c], 0, 88), v->haze, hazy(z));
       s_depth[row][col] = z;
+      if (g_opt.lights) s_surface[row][col] = 0;
     }
   }
 }
@@ -6652,7 +6679,7 @@ static void draw_guardrails(const View *v) {
 // each a place in the palette and 0 nothing, whose pixel ax, ay is at a point of the track.
 // reach: it is in front of what is no more than so much nearer, a wall that it stands at:
 // the drawing is as wide as the thing is long, and would stand half in the wall.
-static void billboard(const View *v, const u8 *pixels, int stride, int w, int h, int ax, int ay, float wx, float wy, float wz, float reach) {
+static void billboard(const View *v, const u8 *pixels, int stride, int w, int h, int ax, int ay, float wx, float wy, float wz, float reach, bool dull) {
   float dx = wx - v->x, dy = wy - v->y, z = dx * v->fx + dy * v->fy;
   if (z < k_close || z > k_far) return; // not one right at the lens: it would fill the picture
   float scale = v->focal / z, bx = v->half + (dx * v->rx + dy * v->ry) * scale, by = v->horizon + (v->h - wz) * scale;
@@ -6677,6 +6704,7 @@ static void billboard(const View *v, const u8 *pixels, int stride, int w, int h,
       int sx = (int)floorf((x + 0.5f - bx) / scale) + ax;
       if (sx < 0 || sx >= w || !pixels[sy * stride + sx] || front >= s_depth[y][x]) continue;
       s_view[y][x] = mix(s_rgb[pixels[sy * stride + sx]], v->haze, part);
+      if (g_opt.lights) s_surface[y][x] = LIGHT_OBJ << 8 | pixels[sy * stride + sx] | (dull ? LIGHT_DULL : 0);
       if (z < s_depth[y][x]) s_depth[y][x] = z;
     }
   }
@@ -6744,7 +6772,7 @@ static void hands(const View *v, const Rider *rider, const int *tall) {
     const float z = (rider[k].x - v->x) * v->fx + (rider[k].y - v->y) * v->fy;
     const float most = v->h - HAND_H - (v->top + PANEL_ROWS - v->horizon) * z / v->focal; // below the panel, in the low view of one of two
     if (wz > most + bob) wz = most + bob;
-    billboard(v, can, HAND_W, HAND_W, HAND_H, HAND_W / 2, HAND_H, rider[k].x, rider[k].y, wz, k_reach);
+    billboard(v, can, HAND_W, HAND_W, HAND_H, HAND_W / 2, HAND_H, rider[k].x, rider[k].y, wz, k_reach, false);
   }
 }
 
@@ -6805,7 +6833,7 @@ static void sewer_bats(const View *v) {
     u8 bat[16][16];
     sprite(bat[0], 16, 16, 16, tile, (o[3] & ~0x40) | (right ? 0x40 : 0));
     const float floor = s_king ? DRAIN_RISE : s_black && room ? FALL_H : 0;
-    billboard(v, bat[0], 16, 16, 16, 8, 8, x, y, floor + 72 + 9 * sinf(2 * a), 0);
+    billboard(v, bat[0], 16, 16, 16, 8, 8, x, y, floor + 72 + 9 * sinf(2 * a), 0, false);
   }
 }
 
@@ -6824,11 +6852,11 @@ static bool recovery_cranes(const View *v, const Rider *rider) {
     u8 claw[32 * 32], link[16 * 16];
     sprite(link, 16, 16, 16, CABLE, HAND_ATTR);
     for (int i = 0; i < 12; i++)
-      billboard(v, link, 16, 16, 16, 8, 16, rider[k].x, rider[k].y, h + 15 + i * 16, k_reach);
+      billboard(v, link, 16, 16, 16, 8, 16, rider[k].x, rider[k].y, h + 15 + i * 16, k_reach, false);
     sprite(claw, 32, 32, 32, HAND_TILE, HAND_ATTR);
-    billboard(v, claw, 32, 32, 32, 16, 16, rider[k].x, rider[k].y, h, k_reach);
+    billboard(v, claw, 32, 32, 32, 16, 16, rider[k].x, rider[k].y, h, k_reach, false);
     sprite(link, 16, 16, 16, CUFF, HAND_ATTR);
-    billboard(v, link, 16, 16, 16, 8, 8, rider[k].x, rider[k].y, h + 16, k_reach);
+    billboard(v, link, 16, 16, 16, 8, 8, rider[k].x, rider[k].y, h + 16, k_reach, false);
   }
   return active;
 }
@@ -6879,7 +6907,8 @@ static void things(const View *v, bool crane) {
     static PER_VIEW u8 can[64 * 64];
     const Thing *t = &th[a];
     sprite(can, 64, t->w, t->h, t->tile, t->attr);
-    billboard(v, can, 64, t->w, t->h, (int)(mid - t->x), bottom - t->y, wx, wy, wh, 0);
+    billboard(v, can, 64, t->w, t->h, (int)(mid - t->x), bottom - t->y, wx, wy, wh, 0,
+              g_opt.lights && lights_dull(t->tile, t->attr >> 1 & 7));
   }
 }
 
@@ -6920,12 +6949,12 @@ static bool in_sight(float x, float y, float rx, float ry) { // nothing but grou
 // far end of the same block of ground, which does look the picture's way. From a place just
 // inside the block, on along x or y until the ground drops; where that is, how high the
 // block is there and how high what lies below it. False: no end near, or no drop.
-static bool other_side(float px, float py, bool along_y, float *qx, float *qy, float *crest, float *below) {
+static bool other_side(const View *v, float px, float py, bool along_y, float *qx, float *qy, float *crest, float *below) {
   for (int k = 1; k <= BLOCK; k++) { // at each edge of a patch: a slope is no drop
     const float edge = along_y ? (float)(((int)py >> 4) + k) * PATCH : (float)(((int)px >> 4) - k + 1) * PATCH;
     const float x = along_y ? px : edge + 0.5f, y = along_y ? edge - 0.5f : py; // the last of the block
     if (x < 1 || y >= WORLD - 1) return false;
-    const float inside = high(x, y), outside = along_y ? high(x, y + 1) : high(x - 1, y);
+    const float inside = height_at(v->heights, x, y), outside = along_y ? height_at(v->heights, x, y + 1) : height_at(v->heights, x - 1, y);
     if (outside < inside - DROP) {
       *qx = x, *qy = y, *crest = inside, *below = outside;
       return true;
@@ -6963,14 +6992,14 @@ static int pier_floor(const Pier *p, int x, int y) {
   return c >= 49 && c <= 55 ? c : 54;
 }
 
-static int labyrinth_floor(int x, int y, float h) {
+static int labyrinth_floor(const View *v, int x, int y, float h) {
   const int kind = s_map[(y / PATCH) * GRID + x / PATCH] & 15;
   if (x >= 762 && x < 774 && y >= 1788 && y < 1924 && (y - 1788) % 35 < 31)
     return x == 762 || x == 773 ? 38 : 39;
   if (y >= 1472 && kind == SPIKES) {
     if (!labyrinth_spill(x, y)) return 33;
     const int lip = y & ~(PATCH - 1);
-    return ground(x + lip, LEVEL + (lip - x) / 2 - (int)high(x, y));
+    return ground(x + lip, LEVEL + (lip - x) / 2 - (int)height_at(v->heights, x, y));
   }
   if (y < 384 && (kind == SPIKES || kind == 2)) {
     // The projected ramp and the near wall cover part of the pit.
@@ -6997,7 +7026,7 @@ static int labyrinth_floor(int x, int y, float h) {
 // blocks. The picture fits the asphalt into four. Beyond that are the ends
 // of the beams and the house behind them. Sample the deck along its slope,
 // independently of any height cut away to keep the camera clear.
-static int floor_at(float x, float y, float h) {
+static int floor_at(const View *v, float x, float y, float h) {
   if (s_chain) {
     if (x < 0 || x >= WORLD || y < 0 || y >= WORLD) return open_sea((int)x, (int)y);
     const int c = coast_colour((int)x, (int)y);
@@ -7025,7 +7054,7 @@ static int floor_at(float x, float y, float h) {
     return s_column[(s_circuit->sand_y + ((int)y & 255)) * WORLD + s_circuit->sand_x + ((int)x & 255)];
   }
   if (s_sewer) {
-    if (s_king && x >= 0 && y >= 0 && x < WORLD && y < WORLD) return labyrinth_floor((int)x, (int)y, h);
+    if (s_king && x >= 0 && y >= 0 && x < WORLD && y < WORLD) return labyrinth_floor(v, (int)x, (int)y, h);
     if (s_sewer == &k_maze && x >= 1274 && x < 1286 && y >= 1788 && y < 1924 && ((int)y - 1788) % 35 < 31)
       return x < 1275 || x >= 1285 ? 38 : 39;
     if (s_black || s_across) {
@@ -7094,7 +7123,7 @@ static int floor_at(float x, float y, float h) {
       }
     }
   }
-  if (ram16(COURSE) == 0) {
+  if (v->first_city) {
     // Match the black and white paint between the two yellow edge lines.
     if (x >= 962 && x < 978 && y >= 150 && y < 238) {
       const int row = (int)x - 962;
@@ -7140,8 +7169,8 @@ static int floor_at(float x, float y, float h) {
   for (int d = 1; d <= ASIDE_MOST; d++)
     for (int side = -1; side <= 1; side += 2) {
       const float by = (float)(side * d);
-      if (fabsf(high(x + by * 0.5f, y + by * 0.5f) - h) > 1 || !known(x + by * 0.5f, y + by * 0.5f, u + by, w, h, &c)) continue;
-      return fabsf(high(x + by, y + by) - h) <= 1 && known(x + by, y + by, u + 2 * by, w, h, &further) ? further : c;
+      if (fabsf(height_at(v->heights, x + by * 0.5f, y + by * 0.5f) - h) > 1 || !known(x + by * 0.5f, y + by * 0.5f, u + by, w, h, &c)) continue;
+      return fabsf(height_at(v->heights, x + by, y + by) - h) <= 1 && known(x + by, y + by, u + 2 * by, w, h, &further) ? further : c;
     }
   return s_plain[(x < 0 || y < 0 || x >= WORLD || y >= WORLD ? 0 : s_map[((int)y >> 4) * GRID + ((int)x >> 4)]) & 15];
 }
@@ -7157,7 +7186,7 @@ static bool through(const View *v, float dx, float dy, float z, float fall, floa
   int last_x = 0, last_y = 0;
   float was = z;
   for (float at = z + 1, next; at < k_far; was = at, at = next) {
-    const float px = v->x + at * dx, py = v->y + at * dy, up = v->h - fall * at, h = high(px, py);
+    const float px = v->x + at * dx, py = v->y + at * dy, up = v->h - fall * at, h = height_at(v->heights, px, py);
     next = at + (under ? 2 : 4 + at * 0.02f);
     const int patch_x = (int)(px + WORLD) >> 4, patch_y = (int)(py + WORLD) >> 4;
     const bool hidden = patch_x != last_x && patch_y == last_y ? dx < 0 : patch_y != last_y && patch_x == last_x ? dy > 0 : dx < 0 || dy > 0;
@@ -7169,7 +7198,7 @@ static bool through(const View *v, float dx, float dy, float z, float fall, floa
     if (under) {
       if (up < h - DECK && up > base) continue;
       c = up > base ? (s_creek || s_big_rock || s_whirl ? 50 : s_ino ? 98 : ground(u, w - h)) : water;
-      *colour = mix(c > 0 ? s_rgb[c] : v->haze, 0, SHADE);
+      *colour = mix(c > 0 ? v->palette[c] : v->haze, 0, SHADE);
     } else {
       bool gap = false;
       const bool side = up < h - 1.5f && h > before + 1.5f;
@@ -7179,10 +7208,10 @@ static bool through(const View *v, float dx, float dy, float z, float fall, floa
         if (c <= 0) c = s_side;
       } else { // the ground: where the line of sight comes down on it, which is before here
         if (fall > 0 && h <= before + 1.5f && (at = (v->h - h) / fall) < was) at = was;
-        c = floor_at(v->x + at * dx, v->y + at * dy, h);
+        c = floor_at(v, v->x + at * dx, v->y + at * dy, h);
       }
       if (gap) { under = true, base = before, water = c; continue; }
-      *colour = c > 0 ? s_rgb[c] : v->haze;
+      *colour = c > 0 ? v->palette[c] : v->haze;
       if (hidden && side) *colour = mix(*colour, 0, BEHIND);
     }
     *colour = mix(*colour, v->haze, hazy(at));
@@ -7192,184 +7221,103 @@ static bool through(const View *v, float dx, float dy, float z, float fall, floa
   return false;
 }
 
-static void view(int p, int width, int top, int bottom, bool half, int style) {
-  const int me = own(p);
-  const Lens *lens = half ? &k_half : &k_whole;
-  const Eye *now = &s_eye[p], *was = &s_eye_before[p];
-  if (!now->set) return;
-  float a = now->a - around(now->a - was->a) * s_back;
-  View v = {0};
-  v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
-  v.x = now->x - (now->x - was->x) * s_back - lens->back * v.fx;
-  v.y = now->y - (now->y - was->y) * s_back - lens->back * v.fy;
-  v.h = now->h - (now->h - was->h) * s_back + lens->up;
-  v.back = lens->back, v.up = lens->up, v.focal = lens->focal, v.half = width * 0.5f, v.top = top, v.bottom = bottom, v.width = width, v.horizon = top + lens->horizon;
-  v.haze = k_sky[style][1];
-  float to_x = 0, to_y = 0;
-  const float at_x = v.x + lens->back * v.fx, at_y = v.y + lens->back * v.fy; // its rider
-  static const int k_clear[] = {CLEAR_OF_WALL, CLEAR_AT_LEAST, CLEAR_LAST};
-  int best = -1;
-  bool clear_behind = !s_walled;
-  float turn = 0;
-  for (int n = 0; !clear_behind && best < 0 && n < 3; n++) {
-    const int clear = k_clear[n];
-    // No place behind its rider but right at a wall: it stands in a corner, or backs into
-    // one. Round the rider first, as little as it takes, and to the side the camera is on
-    // already if that will do: a wall that close fills half the picture.
-    for (int room = 0; n == 2 && room < 2 && turn == 0; room++) // with all the room there is, if that can be had
-      for (int k = 1; k <= ROUND_MOST && turn == 0; k++)
-        for (int m = 0; m < 2 && turn == 0; m++) {
-          const float by = ((s_turn[p] < 0) == (m == 0) ? -k : k) * k_round, x = at_x - lens->back * cosf(a + by), y = at_y - lens->back * sinf(a + by);
-          if (roomy(x, y, k_clear[room]) && in_sight(x, y, at_x, at_y)) turn = by;
-        }
-    if (turn != 0) break;
-    if (roomy(v.x, v.y, clear) && in_sight(v.x, v.y, at_x, at_y)) { clear_behind = true; break; }
-    for (int dy = -CAMERA_REACH; dy <= CAMERA_REACH; dy += CAMERA_STEP)
-      for (int dx = -CAMERA_REACH; dx <= CAMERA_REACH; dx += CAMERA_STEP) {
-        const float x = v.x + dx, y = v.y + dy;
-        if ((best >= 0 && dx * dx + dy * dy >= best) || (x - at_x) * v.fx + (y - at_y) * v.fy > -lens->back * k_closest) continue;
-        if (roomy(x, y, clear) && in_sight(x, y, at_x, at_y)) best = dx * dx + dy * dy, to_x = (float)dx, to_y = (float)dy;
-      }
-    for (float nearer = CAMERA_STEP; best < 0 && nearer <= lens->back * (1 - k_closest); nearer += CAMERA_STEP)
-      if (roomy(v.x + nearer * v.fx, v.y + nearer * v.fy, clear) && in_sight(v.x + nearer * v.fx, v.y + nearer * v.fy, at_x, at_y)) best = 0, to_x = nearer * v.fx, to_y = nearer * v.fy;
+// The light lands under the end of the arm, even if the bulb has
+// already gone above the picture. The first city has its lamps cut
+// straight out of the picture, with a different foot on each column.
+static LightPoint s_posts[32];
+static int s_lamps;
+static void find_posts(int style) {
+  s_lamps = 0;
+  if (style != CITY) return;
+  for (int i = 0; i < s_runs; i++) {
+    const Run *r = &s_run[i];
+    if (!r->turns || !r->way || fabsf(r->dx) < 19 || fabsf(r->dx) >= 20) continue;
+    const float h = s_streets ? r->h : 0;
+    LightPoint p = {r->x + (r->way == 1 ? r->dx : 0), r->y + (r->way == 2 ? r->dx : 0), h};
+    int j = 0;
+    while (j < s_lamps && (s_posts[j].x != p.x || s_posts[j].y != p.y)) j++;
+    if (j == s_lamps && s_lamps < (int)(sizeof s_posts / sizeof *s_posts)) s_posts[s_lamps++] = p;
   }
-  if (!s_walled || g.frame - s_aside_at[p] > 1) s_turn[p] = turn;
-  s_turn[p] += (turn - s_turn[p]) * k_slide;
-  if (fabsf(s_turn[p]) > 0.001f) {
-    a += s_turn[p];
-    v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
-    v.x = at_x - lens->back * v.fx, v.y = at_y - lens->back * v.fy;
-  }
-  if (fabsf(to_x - s_aside[p][0]) + fabsf(to_y - s_aside[p][1]) > 2 * CAMERA_REACH || !s_walled || g.frame - s_aside_at[p] > 1) s_aside[p][0] = to_x, s_aside[p][1] = to_y; // no sliding from where it was not
-  s_aside_at[p] = g.frame;
-  const float slide = s_walled && !roomy(v.x + s_aside[p][0], v.y + s_aside[p][1], CLEAR_AT_LEAST) ? k_hurry : k_slide; // out of a wall faster than along the road
-  s_aside[p][0] += (to_x - s_aside[p][0]) * slide, s_aside[p][1] += (to_y - s_aside[p][1]) * slide;
-  v.x += s_aside[p][0], v.y += s_aside[p][1];
-  v.back -= s_aside[p][0] * v.fx + s_aside[p][1] * v.fy;
-  v.lean = -(s_aside[p][0] * v.rx + s_aside[p][1] * v.ry);
-  // The elbow before the first current is only six patches wide.
-  // When the easing arc clips the inside wall, shorten this frame's
-  // sightline just enough to clear it without snapping to a new angle.
-  if ((s_spike_walls || s_black || s_king) && !roomy(v.x, v.y, CLEAR_LAST)) {
-    const float dx = (at_x - v.x) / 32, dy = (at_y - v.y) / 32;
-    for (int i = 0; i < 16 && v.back > k_close + CAMERA_STEP; i++) {
-      v.x += dx, v.y += dy;
-      v.back -= dx * v.fx + dy * v.fy;
-      v.lean -= dx * v.rx + dy * v.ry;
-      if (roomy(v.x, v.y, CLEAR_LAST)) break;
-    }
-  }
-  const bool high_base = s_fans || s_jupiter;
-  if (high_base) {
-    // Sample both sides to ease the lens away from the rail.
-    // Allow extra clearance for the long descent on Jupiter.
-    const int span = s_wide_base ? 48 : 32;
-    for (int d = 1; d <= span; d++) {
-      v.lean += room((int)(v.x - d * v.rx), (int)(v.y - d * v.ry));
-      v.lean -= room((int)(v.x + d * v.rx), (int)(v.y + d * v.ry));
-    }
-    // Follow a fall from the open side of the gap, clear of the girder.
-    const int lip = s_mars ? 160 : s_saturn ? 128 : s_venus ? VENUS_LOW : 96;
-    if (s_fans && high(at_x, at_y) < 0) v.lean *= fmaxf(-1, fminf(1, (v.h - v.up - lip + 16) / 16));
-    v.x -= v.lean * v.rx;
-    v.y -= v.lean * v.ry;
-  }
-  if (s_sewer || (high_base && v.lean != 0)) {
-    // In a tight elbow the camera can be forced sideways and forward
-    // together. Aim back towards the rider and widen the field of view
-    // in proportion to the lost distance, keeping both wheels in frame.
-    a += atan2f(v.lean, v.back) * 0.75f;
-    v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
-    v.back = (at_x - v.x) * v.fx + (at_y - v.y) * v.fy;
-    v.lean = (at_x - v.x) * v.rx + (at_y - v.y) * v.ry;
-    v.focal *= fminf(1, v.back / lens->back);
-  }
-  if (s_sewer) {
-    // Across the Drain has a higher vault over the jumps, but the
-    // water stays level. Keep the landing and the bike's shadow in view.
-    if (s_king) {
-      const float floor = high(v.x, v.y);
-      v.h = fminf(v.h, labyrinth_roof(v.x, v.y, floor) + ARCH_H - 8);
-      v.h = fmaxf(v.h, floor + 8);
-    } else if (s_sewer_rise && !s_across) {
-      // The bike gets airborne on the descent. Follow the grade down
-      // so the low roof doesn't fill the view, and keep the shorter
-      // split-screen camera clear of the crest behind the bike.
-      const float floor = high(v.x, v.y);
-      // Stay above the lip while the bike drops and the claw descends.
-      // Following the bike below the ledge puts the lens inside the floor.
-      if (s_black && black_shaft(at_x, at_y + PATCH)) v.h = fmaxf(v.h, FALL_H + lens->up - 12);
-      else v.h = fminf(v.h, high(at_x, at_y) + lens->up + 4);
-      v.h = fmaxf(floor + 8, fminf(v.h, floor + ARCH_H - 8));
-    } else v.h = fminf(v.h, ARCH_H - 8);
-  }
-  Rider rider[RIDERS];
-  for (int k = 0; k < RIDERS; k++) rider[k] = between(k);
-  if (rider[me].z > s_between + CLEAR) s_above[p] = true;
-  if (rider[me].z < s_between - CLEAR) s_above[p] = false;
-  s_high = s_two && s_above[p] ? s_upper : s_low;
+}
 
-  // The sky is as far as can be: each column of the view has the column of the ring it
-  // looks at, each row the row as high over the horizon as it is in a whole view.
-  static PER_VIEW u16 round[MAX_W];
-  for (int x = 0; x < width; x++) {
-    const float at = (a + atanf((x + 0.5f - v.half) / v.focal)) * (SKY_W / TURN);
-    round[x] = (u16)(((int)floorf(at) % SKY_W + SKY_W) % SKY_W);
-  }
-  for (int y = top; y < bottom; y++) {
-    if (s_sewer && !s_sewer_rise && y < v.horizon) {
-      sewer_ceiling(&v, y);
-      continue;
+// Rebuilt walls can repeat or mirror the same column, so the original
+// screen coordinates no longer tell a window from a door. A door runs
+// down to the sill. Only the hut facade can carry its torch colours.
+static inline u16 wall_light(int style, const Run *r, int up, const u8 *column, u8 ink) {
+  if (style == CITY) {
+    if (r->turns && r->way && fabsf(r->dx) >= 12 && ink >= 86 && ink <= 87) {
+      const int y = up + (s_streets ? 0 : (int)r->h);
+      if (y >= 65 && y <= 69) return LIGHT_BULB;
     }
-    const int up = y >= v.horizon ? -1 : (int)((float)(v.horizon - 1 - y) * k_whole.focal / v.focal);
-    const u32 *sky = up < 0 || s_sewer_rise ? NULL : s_sky[up < SKY_H ? up : SKY_H - 1];
-    for (int x = 0; x < width; x++) s_view[y][x] = sky ? sky[round[x]] : v.haze, s_depth[y][x] = 1e9f;
+    if (r->of && (ink == 63 || ink == 79 || ink == 95) && (up >= 36 || (r->rows > 4 && column[4] != ink)))
+      return LIGHT_GLASS | ink;
   }
+  if (style == BEACH && r->of && (ink == 106 || ink == 107)) return LIGHT_GLASS | ink;
+  return ink;
+}
+
+// Each ray writes just one column. The track is held for reading by
+// the calling view, which also supplies its own palette, deck and buffers.
+typedef struct {
+  const View *view;
+  const Rider *bike;
+  const ShortJump *landed;
+  const LightWaves *waves;
+  bool high_base, past_grate, falling;
+  u32 (*picture)[MAX_W];
+  float (*depth)[MAX_W];
+  u16 (*surface)[MAX_W];
+} GroundPass;
+
+static void draw_ground(const void *context, int first, int end) {
+  const GroundPass *job = context;
+  const View v = *job->view;
+  const Rider *bike = job->bike;
+  const int top = v.top, bottom = v.bottom;
+  const bool high_base = job->high_base;
   // The ground: every column of the picture looks along one line over the track. Followed
   // away from the camera, the ground under it fills the column from the bottom up, each
   // piece above what nearer ground has left free.
   const bool behind = v.fx - v.fy < 0; // looking down the picture: the steps met are those it hides
-  const bool first_city = ram16(COURSE) == 0;
+  const bool first_city = v.first_city;
   // Once a wheel has cleared a lip and dropped below it, the camera
   // may still be on the pier. Cut that deck away as one piece.
   const Pier *cleared = NULL;
-  const ShortJump *landed = (s_chain || s_storm || s_silent || s_flat_city) ?
-                            short_landing(rider[me].x, rider[me].y, v.x, v.y, rider[me].z) : NULL;
+  const ShortJump *landed = job->landed;
   if (s_island)
     for (int n = 0; n < PIERS; n++) {
       const Pier *p = &s_piers[n];
-      if (rider[me].y < p->y || rider[me].y >= p->y + 128 || rider[me].z >= abs(p->lip)) continue;
-      if (p->lip > 0 ? v.x < p->x1 && rider[me].x >= p->x1 : v.x >= p->x0 && rider[me].x < p->x0) cleared = p;
+      if (bike->y < p->y || bike->y >= p->y + 128 || bike->z >= abs(p->lip)) continue;
+      if (p->lip > 0 ? v.x < p->x1 && bike->x >= p->x1 : v.x >= p->x0 && bike->x < p->x0) cleared = p;
     }
-  const int on_jump = first_city ? city_jump(rider[me].x, rider[me].y) : STREET;
+  const int on_jump = first_city ? city_jump(bike->x, bike->y) : STREET;
   const bool climbing = on_jump == BEND_JUMP ? v.fy > 0 : on_jump == RETURN_JUMP ? v.fx > 0 :
-                        on_jump == WOOD_JUMP && (board_row(rider[me].y) < 64 ? v.fy > 0 : v.fy < 0);
+                        on_jump == WOOD_JUMP && (board_row(bike->y) < 64 ? v.fy > 0 : v.fy < 0);
   // When looking out from under a lip after landing, cut away the whole
   // obstruction behind the bike instead of digging a trench through it.
-  const bool past_return = first_city && rider[me].x >= RETURN_X + RAMP_LENGTH && v.x < RETURN_X + RAMP_LENGTH &&
-                           rider[me].y >= RETURN_Y && rider[me].y < RETURN_Y + RETURN_WIDTH && rider[me].z < RAMP_LENGTH / 2;
-  const bool past_bend = first_city && rider[me].y >= RAMP_Y + RAMP_LENGTH && v.y < RAMP_Y + RAMP_LENGTH &&
-                         rider[me].x >= RAMP_X && rider[me].x < RAMP_X + RAMP_WIDTH && rider[me].z < RAMP_LENGTH / 2;
+  const bool past_return = first_city && bike->x >= RETURN_X + RAMP_LENGTH && v.x < RETURN_X + RAMP_LENGTH &&
+                           bike->y >= RETURN_Y && bike->y < RETURN_Y + RETURN_WIDTH && bike->z < RAMP_LENGTH / 2;
+  const bool past_bend = first_city && bike->y >= RAMP_Y + RAMP_LENGTH && v.y < RAMP_Y + RAMP_LENGTH &&
+                         bike->x >= RAMP_X && bike->x < RAMP_X + RAMP_WIDTH && bike->z < RAMP_LENGTH / 2;
   // Jumping Square has two one-way drops. A slow landing can leave the
   // camera above the launch ramp even after the bike reaches the dirt.
-  const bool past_first = s_circuit == &k_square && rider[me].z < 64 && rider[me].x < 896 && v.x >= 896 &&
-                          rider[me].y >= 128 && rider[me].y < 256;
-  const bool past_boost = s_circuit == &k_square && rider[me].z < 64 && rider[me].y < 1472 && v.y >= 1472 &&
-                          rider[me].x >= 1536 && rider[me].x < 1728;
-  const bool past_lip = s_overpass && rider[me].z < LIP_H && rider[me].y >= LIP && v.y < LIP &&
-                        rider[me].x >= 1680 && rider[me].x < 1792;
-  const bool past_grate = s_mercury && rider[me].z < 64 && rider[me].x >= 768 && v.x < 768 &&
-                          rider[me].y >= 128 && rider[me].y < 256;
+  const bool past_first = s_circuit == &k_square && bike->z < 64 && bike->x < 896 && v.x >= 896 &&
+                          bike->y >= 128 && bike->y < 256;
+  const bool past_boost = s_circuit == &k_square && bike->z < 64 && bike->y < 1472 && v.y >= 1472 &&
+                          bike->x >= 1536 && bike->x < 1728;
+  const bool past_lip = s_overpass && bike->z < LIP_H && bike->y >= LIP && v.y < LIP &&
+                        bike->x >= 1680 && bike->x < 1792;
+  const bool past_grate = job->past_grate;
   // Keep the side of the deck intact as the bike drops below it.
-  const bool falling = s_fans && high(at_x, at_y) < 0;
-  const u32 nothing = s_rgb[0];
+  const bool falling = job->falling;
+  const u32 nothing = v.palette[0];
   // Valley's kerbs have an outer face halfway through a ground patch.
   const bool bank = s_valley || s_circuit == &k_square;
   const int edge_shift = bank || first_city ? 3 : 4;
-  for (int i = 0; i < width; i++) {
+  for (int i = first; i < end; i++) {
     const float side = (i - v.half + 0.5f) / v.focal, dx = v.fx + side * v.rx, dy = v.fy + side * v.ry;
     int roof = top, low = bottom, last_x = 0, last_y = 0;
-    float last_h = high(v.x, v.y), last_z = 0, last_roof = s_across ? drain_roof(v.x, v.y) :
+    float last_h = height_at(v.heights, v.x, v.y), last_z = 0, last_roof = s_across ? drain_roof(v.x, v.y) :
                       s_king ? labyrinth_roof(v.x, v.y, last_h) : last_h;
     for (float z = k_near; z < k_far && low > roof;) {
       const float px = v.x + z * dx, py = v.y + z * dy;
@@ -7383,7 +7331,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
         const float rise = (bend ? py - RAMP_Y : px - RETURN_X) * 0.5f;
         h = (bend ? past_bend : past_return) ? 0 : rise + (city_parapet(ramp, px, py) ? 6 : 0);
       } else if (ramp == WOOD_JUMP) h = 32 - fabsf(64 - board_row(py)) * 0.5f;
-      else h = high(px, py);
+      else h = height_at(v.heights, px, py);
       if (pier && pier == cleared) h = 0;
       const bool cut = (past_first && px >= 896 && py >= 128 && py < 256) ||
                        (past_grate && px >= 576 && px < 768 && py >= 128 && py < 256) ||
@@ -7404,8 +7352,8 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
             const float rise = (v.horizon - roof - 0.5f) / v.focal;
             const float at = fmaxf(last_z, fminf(z, height / (rise - grade)));
             const int x = (int)(v.x + dx * at), y = (int)(v.y + dy * at);
-            s_view[roof][i] = ceiling_brick(&v, x, y, at, at / v.focal, hazy(at));
-            s_depth[roof++][i] = at;
+            job->picture[roof][i] = ceiling_brick(&v, x, y, at, at / v.focal, hazy(at));
+            job->depth[roof++][i] = at;
           }
         }
         last_z = z;
@@ -7417,12 +7365,12 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
         // narrow cut here would gouge the ramp beside the rider.
         const float line = v.h - v.up * z / v.back - k_below;
         const bool limit = s_island || s_chain || s_circuit || s_base || s_overpass || s_city_bridge;
-        float minimum = limit ? fmaxf(0, rider[me].z) : 0;
+        float minimum = limit ? fmaxf(0, bike->z) : 0;
         // The bank rises half a unit per unit east. Deepen the cut
         // on the uphill side only, fading it out as the bike lines
         // up with the climb or descent.
         if (s_big_rock && big_rock_bend((int)px, (int)py))
-          minimum = fmaxf(0, minimum - fmaxf(0, px - rider[me].x) * 0.5f * v.fy * v.fy);
+          minimum = fmaxf(0, minimum - fmaxf(0, px - bike->x) * 0.5f * v.fy * v.fy);
         if (h > line && h > minimum) h = fmaxf(minimum, line);
       }
       const float edge = v.horizon + (v.h - h) * v.focal / z;
@@ -7457,7 +7405,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
           const int sx = 128 + ((int)px & 127), sy = 960 + ((int)py & 63);
           top_colour = s_ino || s_creek || s_big_rock || s_whirl || landed->width == 128 ? 45 : ground(sx + sy, LEVEL + ((sy - sx) >> 1));
         } else if (cut) top_colour = s_mercury ? 68 : s_overpass ? 37 : 100;
-        else top_colour = s_hollow && elsewhere(u, w - h, h) ? s_void : floor_at(px, py, h);
+        else top_colour = s_hollow && elsewhere(u, w - h, h) ? s_void : floor_at(&v, px, py, h);
         // The side of a step is in the picture if it looks the picture's way: to the left
         // of the track or down it. The line of sight came in through that side.
         const bool hidden = patch_x != last_x && patch_y == last_y ? dx < 0 : patch_y != last_y && patch_x == last_x ? dy > 0 : behind;
@@ -7606,8 +7554,11 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
             if (!c) {
               u32 seen;
               float away;
-              if (through(&v, dx, dy, z, (y + 0.5f - v.horizon) / v.focal, last_h, 45, &seen, &away))
-                s_view[y][i] = seen, s_depth[y][i] = away + FLOOR_BACK;
+              if (through(&v, dx, dy, z, (y + 0.5f - v.horizon) / v.focal, last_h, 45, &seen, &away)) {
+                job->picture[y][i] = seen;
+                job->depth[y][i] = away + FLOOR_BACK;
+                if (g_opt.lights) job->surface[y][i] = LIGHT_ROAD;
+              }
               continue;
             }
             dark = hidden;
@@ -7654,7 +7605,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
               float qx, qy;
               const bool along_y = patch_y != last_y && (patch_x == last_x || dy > 0);
               looked = true;
-              other = other_side(px, py, along_y, &qx, &qy, &crest, &below);
+              other = other_side(&v, px, py, along_y, &qx, &qy, &crest, &below);
               if (!other || h - last_h > 2 * (crest - below - 1)) { // none, or one far too low to tell: the cliff of this track
                 const Face *f = NULL;
                 for (int n = 0, fit = 0; n < s_faces && fit < 2 && top_colour > 0; n++) // one that looks the way this side would, if there is one
@@ -7687,7 +7638,11 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
             if (!stands && s_water[c]) { // a gap between the posts of a pier
               u32 seen;
               float away;
-              if (through(&v, dx, dy, z, (y + 0.5f - v.horizon) / v.focal, last_h, c, &seen, &away)) s_view[y][i] = seen, s_depth[y][i] = away + FLOOR_BACK;
+              if (through(&v, dx, dy, z, (y + 0.5f - v.horizon) / v.focal, last_h, c, &seen, &away)) {
+                job->picture[y][i] = seen;
+                job->depth[y][i] = away + FLOOR_BACK;
+                if (g_opt.lights) job->surface[y][i] = LIGHT_ROAD;
+              }
               continue;
             }
           } else if ((ramp || ((s_big_rock || s_whirl) && island_grade >= SLOPE)) && fabsf(h - last_h) <= 1.5f) {
@@ -7699,18 +7654,27 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
             at = (v.h - last_h) * v.focal / (y + 0.5f - v.horizon);
             if (at > z) at = z;
             const float qx = v.x + at * dx, qy = v.y + at * dy;
-            c = floor_at(qx, qy, last_h);
+            c = floor_at(&v, qx, qy, last_h);
             far = hazy(at);
           }
-          u32 colour = c < 0 ? v.haze : c ? s_rgb[c] : nothing;
+          u32 colour = c < 0 ? v.haze : c ? v.palette[c] : nothing;
+          if (job->waves && !step_up && c > 0 && s_water[c] && at < k_far * 0.55f) {
+            const float wx = v.x + at * dx, wy = v.y + at * dy;
+            float sx, sy;
+            const int gleam = lights_wave(job->waves, c, (int)(wx + wy), (int)(LEVEL + (wy - wx) * 0.5f), &sx, &sy);
+            const int sample = floor_at(&v, wx + sx, wy + sy, last_h);
+            if (sample > 0 && s_water[sample]) colour = v.palette[sample];
+            if (gleam) colour = mix(colour, v.palette[FOAM], gleam);
+          }
           if (s_city_bridge && !h && (s_sunset ? sunset_deck((int)px, (int)py) : bridge_span((int)px, (int)py)))
             colour = mix(colour, 0, 88);
           const bool shaded = (s_circuit || s_base || s_streets || s_island || s_chain || (first_city && !ramp)) && !step_up && !(s_city_bridge && h > 0);
           if ((s_sewer || shaded) && px >= 0 && py >= 0 && px < WORLD && py < WORLD)
             colour = mix(colour, 0, s_column[(s_sewer ? 0 : WORLD * WORLD) + (int)py * WORLD + (int)px]);
           if (dark) colour = s_hollow ? mix(colour, 0x808090, UNLIT) : mix(colour, 0, BEHIND);
-          s_view[y][i] = mix(colour, v.haze, c < 0 ? 256 : far);
-          s_depth[y][i] = at + FLOOR_BACK;
+          job->picture[y][i] = mix(colour, v.haze, c < 0 ? 256 : far);
+          job->depth[y][i] = at + FLOOR_BACK;
+          if (g_opt.lights) job->surface[y][i] = step_up ? LIGHT_STEP : LIGHT_ROAD;
         }
         low = row;
       }
@@ -7725,6 +7689,159 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
       z += step > stride ? stride : row > bottom ? k_skip : step < 0.25f ? 0.25f : step;
     }
   }
+}
+
+static void view(int p, int width, int top, int bottom, bool half, int style) {
+  const int me = own(p);
+  const Lens *lens = half ? &k_half : &k_whole;
+  const Eye *now = &s_eye[p], *was = &s_eye_before[p];
+  if (!now->set) return;
+  float a = now->a - around(now->a - was->a) * s_back;
+  View v = {0};
+  v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
+  v.x = now->x - (now->x - was->x) * s_back - lens->back * v.fx;
+  v.y = now->y - (now->y - was->y) * s_back - lens->back * v.fy;
+  v.h = now->h - (now->h - was->h) * s_back + lens->up;
+  v.back = lens->back, v.up = lens->up, v.focal = lens->focal, v.half = width * 0.5f, v.top = top, v.bottom = bottom, v.width = width, v.horizon = top + lens->horizon;
+  v.haze = k_sky[style][1];
+  float to_x = 0, to_y = 0;
+  const float at_x = v.x + lens->back * v.fx, at_y = v.y + lens->back * v.fy; // its rider
+  static const int k_clear[] = {CLEAR_OF_WALL, CLEAR_AT_LEAST, CLEAR_LAST};
+  int best = -1;
+  bool clear_behind = !s_walled;
+  float turn = 0;
+  for (int n = 0; !clear_behind && best < 0 && n < 3; n++) {
+    const int clear = k_clear[n];
+    // No place behind its rider but right at a wall: it stands in a corner, or backs into
+    // one. Round the rider first, as little as it takes, and to the side the camera is on
+    // already if that will do: a wall that close fills half the picture.
+    for (int room = 0; n == 2 && room < 2 && turn == 0; room++) // with all the room there is, if that can be had
+      for (int k = 1; k <= ROUND_MOST && turn == 0; k++)
+        for (int m = 0; m < 2 && turn == 0; m++) {
+          const float by = ((s_turn[p] < 0) == (m == 0) ? -k : k) * k_round, x = at_x - lens->back * cosf(a + by), y = at_y - lens->back * sinf(a + by);
+          if (roomy(x, y, k_clear[room]) && in_sight(x, y, at_x, at_y)) turn = by;
+        }
+    if (turn != 0) break;
+    if (roomy(v.x, v.y, clear) && in_sight(v.x, v.y, at_x, at_y)) { clear_behind = true; break; }
+    for (int dy = -CAMERA_REACH; dy <= CAMERA_REACH; dy += CAMERA_STEP)
+      for (int dx = -CAMERA_REACH; dx <= CAMERA_REACH; dx += CAMERA_STEP) {
+        const float x = v.x + dx, y = v.y + dy;
+        if ((best >= 0 && dx * dx + dy * dy >= best) || (x - at_x) * v.fx + (y - at_y) * v.fy > -lens->back * k_closest) continue;
+        if (roomy(x, y, clear) && in_sight(x, y, at_x, at_y)) best = dx * dx + dy * dy, to_x = (float)dx, to_y = (float)dy;
+      }
+    for (float nearer = CAMERA_STEP; best < 0 && nearer <= lens->back * (1 - k_closest); nearer += CAMERA_STEP)
+      if (roomy(v.x + nearer * v.fx, v.y + nearer * v.fy, clear) && in_sight(v.x + nearer * v.fx, v.y + nearer * v.fy, at_x, at_y)) best = 0, to_x = nearer * v.fx, to_y = nearer * v.fy;
+  }
+  if (!s_walled || g.frame - s_aside_at[p] > 1) s_turn[p] = turn;
+  s_turn[p] += (turn - s_turn[p]) * k_slide;
+  if (fabsf(s_turn[p]) > 0.001f) {
+    a += s_turn[p];
+    v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
+    v.x = at_x - lens->back * v.fx, v.y = at_y - lens->back * v.fy;
+  }
+  if (fabsf(to_x - s_aside[p][0]) + fabsf(to_y - s_aside[p][1]) > 2 * CAMERA_REACH || !s_walled || g.frame - s_aside_at[p] > 1) s_aside[p][0] = to_x, s_aside[p][1] = to_y; // no sliding from where it was not
+  s_aside_at[p] = g.frame;
+  const float slide = s_walled && !roomy(v.x + s_aside[p][0], v.y + s_aside[p][1], CLEAR_AT_LEAST) ? k_hurry : k_slide; // out of a wall faster than along the road
+  s_aside[p][0] += (to_x - s_aside[p][0]) * slide, s_aside[p][1] += (to_y - s_aside[p][1]) * slide;
+  v.x += s_aside[p][0], v.y += s_aside[p][1];
+  v.back -= s_aside[p][0] * v.fx + s_aside[p][1] * v.fy;
+  v.lean = -(s_aside[p][0] * v.rx + s_aside[p][1] * v.ry);
+  // The elbow before the first current is only six patches wide.
+  // When the easing arc clips the inside wall, shorten this frame's
+  // sightline just enough to clear it without snapping to a new angle.
+  if ((s_spike_walls || s_black || s_king) && !roomy(v.x, v.y, CLEAR_LAST)) {
+    const float dx = (at_x - v.x) / 32, dy = (at_y - v.y) / 32;
+    for (int i = 0; i < 16 && v.back > k_close + CAMERA_STEP; i++) {
+      v.x += dx, v.y += dy;
+      v.back -= dx * v.fx + dy * v.fy;
+      v.lean -= dx * v.rx + dy * v.ry;
+      if (roomy(v.x, v.y, CLEAR_LAST)) break;
+    }
+  }
+  const bool high_base = s_fans || s_jupiter;
+  if (high_base) {
+    // Sample both sides to ease the lens away from the rail.
+    // Allow extra clearance for the long descent on Jupiter.
+    const int span = s_wide_base ? 48 : 32;
+    for (int d = 1; d <= span; d++) {
+      v.lean += room((int)(v.x - d * v.rx), (int)(v.y - d * v.ry));
+      v.lean -= room((int)(v.x + d * v.rx), (int)(v.y + d * v.ry));
+    }
+    // Follow a fall from the open side of the gap, clear of the girder.
+    const int lip = s_mars ? 160 : s_saturn ? 128 : s_venus ? VENUS_LOW : 96;
+    if (s_fans && high(at_x, at_y) < 0) v.lean *= fmaxf(-1, fminf(1, (v.h - v.up - lip + 16) / 16));
+    v.x -= v.lean * v.rx;
+    v.y -= v.lean * v.ry;
+  }
+  if (s_sewer || (high_base && v.lean != 0)) {
+    // In a tight elbow the camera can be forced sideways and forward
+    // together. Aim back towards the rider and widen the field of view
+    // in proportion to the lost distance, keeping both wheels in frame.
+    a += atan2f(v.lean, v.back) * 0.75f;
+    v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
+    v.back = (at_x - v.x) * v.fx + (at_y - v.y) * v.fy;
+    v.lean = (at_x - v.x) * v.rx + (at_y - v.y) * v.ry;
+    v.focal *= fminf(1, v.back / lens->back);
+  }
+  if (s_sewer) {
+    // Across the Drain has a higher vault over the jumps, but the
+    // water stays level. Keep the landing and the bike's shadow in view.
+    if (s_king) {
+      const float floor = high(v.x, v.y);
+      v.h = fminf(v.h, labyrinth_roof(v.x, v.y, floor) + ARCH_H - 8);
+      v.h = fmaxf(v.h, floor + 8);
+    } else if (s_sewer_rise && !s_across) {
+      // The bike gets airborne on the descent. Follow the grade down
+      // so the low roof doesn't fill the view, and keep the shorter
+      // split-screen camera clear of the crest behind the bike.
+      const float floor = high(v.x, v.y);
+      // Stay above the lip while the bike drops and the claw descends.
+      // Following the bike below the ledge puts the lens inside the floor.
+      if (s_black && black_shaft(at_x, at_y + PATCH)) v.h = fmaxf(v.h, FALL_H + lens->up - 12);
+      else v.h = fminf(v.h, high(at_x, at_y) + lens->up + 4);
+      v.h = fmaxf(floor + 8, fminf(v.h, floor + ARCH_H - 8));
+    } else v.h = fminf(v.h, ARCH_H - 8);
+  }
+  Rider rider[RIDERS];
+  for (int k = 0; k < RIDERS; k++) rider[k] = between(k);
+  if (rider[me].z > s_between + CLEAR) s_above[p] = true;
+  if (rider[me].z < s_between - CLEAR) s_above[p] = false;
+  // Camera easing and deck changes must also run on the undisplayed tick.
+  if (g_opt.defer_chase) return;
+  s_high = s_two && s_above[p] ? s_upper : s_low;
+  v.heights = s_high;
+  v.palette = s_rgb;
+  v.first_city = ram16(COURSE) == 0;
+
+  // The sky is as far as can be: each column of the view has the column of the ring it
+  // looks at, each row the row as high over the horizon as it is in a whole view.
+  static PER_VIEW u16 round[MAX_W];
+  for (int x = 0; x < width; x++) {
+    const float at = (a + atanf((x + 0.5f - v.half) / v.focal)) * (SKY_W / TURN);
+    round[x] = (u16)(((int)floorf(at) % SKY_W + SKY_W) % SKY_W);
+  }
+  const u32 horizon = s_moon ? lights_horizon(v.haze) : v.haze;
+  for (int y = top; y < bottom; y++) {
+    if (g_opt.lights) memset(s_surface[y], 0, width * sizeof(u16));
+    if (s_sewer && !s_sewer_rise && y < v.horizon) {
+      sewer_ceiling(&v, y);
+      continue;
+    }
+    const int up = y >= v.horizon ? -1 : (int)((float)(v.horizon - 1 - y) * k_whole.focal / v.focal);
+    const u32 *sky = up < 0 || s_sewer_rise ? NULL : s_sky[up < SKY_H ? up : SKY_H - 1];
+    for (int x = 0; x < width; x++) s_view[y][x] = sky ? sky[round[x]] : horizon, s_depth[y][x] = 1e9f;
+  }
+  const bool first_city = v.first_city;
+  const ShortJump *landed = (s_chain || s_storm || s_silent || s_flat_city) ?
+                            short_landing(rider[me].x, rider[me].y, v.x, v.y, rider[me].z) : NULL;
+  const bool past_grate = s_mercury && rider[me].z < 64 && rider[me].x >= 768 && v.x < 768 &&
+                          rider[me].y >= 128 && rider[me].y < 256;
+  const GroundPass pass = {
+    &v, &rider[me], landed, g_opt.lights && s_sea ? lights_swell() : NULL,
+    high_base, past_grate, s_fans && high(at_x, at_y) < 0, s_view, s_depth, s_surface
+  };
+  crew_split(width, 16, draw_ground, &pass);
+
   // The shadow of each rider on the ground below it.
   for (int k = 0; k < RIDERS; k++) {
     if (!rider[k].on) continue;
@@ -7734,7 +7851,11 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     const float scale = v.focal / z, mx = v.half + across * scale, my = v.horizon + (v.h - h) * scale;
     const float angle = (rider[k].facing - AHEAD) * (TURN / 256) - a;
     const float forward = cosf(angle), side = sinf(angle);
-    const float bound = SHADOW_LONG * v.focal / (z - SHADOW_LONG);
+    // Airborne riders cast a softer, wider shadow as the gap opens.
+    const float lift = g_opt.lights ? fminf(1, fmaxf(0, (rider[k].z - h) / 80)) : 0;
+    const float spread = g_opt.lights ? 1.18f + 0.30f * lift : 1;
+    const float length = SHADOW_LONG * spread;
+    const float bound = length * v.focal / (z - length);
     const float wide_by = bound * (1 + fabsf(across) / z), high_by = bound * (v.h - h) / z;
     if (high_by <= 0) continue;
     // Test the actual ground point, so the shadow runs under both wheels
@@ -7743,10 +7864,14 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     for (int y = (int)fmaxf(top, my - high_by); y <= (int)fminf(bottom - 1, my + high_by); y++)
       for (int x = left; x <= right; x++) {
         const float at = s_depth[y][x] - FLOOR_BACK, along = at - z;
-        if (fabsf(along) > SHADOW_LONG) continue;
+        if (fabsf(along) > length) continue;
         const float off = (x + 0.5f - v.half) * at / v.focal - across;
         const float ex = (off * forward - along * side) / SHADOW_ROUND, ey = (along * forward + off * side) / SHADOW_LONG;
-        if (ex * ex + ey * ey < 1) s_view[y][x] = mix(s_view[y][x], 0, SHADOW);
+        const float d = ex * ex + ey * ey;
+        if (g_opt.lights) {
+          const float edge = fminf(1, (spread * spread - d) / (1 + lift));
+          if (edge > 0) s_view[y][x] = mix(s_view[y][x], 0, (int)((122 - lift * 78) * edge * edge * (3 - 2 * edge)));
+        } else if (d < 1) s_view[y][x] = mix(s_view[y][x], 0, SHADOW);
       }
   }
   if (s_city_bridge) bridge_ceiling(&v);
@@ -7806,6 +7931,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
         if (z >= s_depth[y][x]) continue;
         const int tx = (int)(ox + x * sx) - o->x0, ty = (int)(oy + x * sy) - o->y0;
         if (tx < 0 || ty < 0 || tx >= wide || ty >= o->y1 - o->y0) continue;
+        if (g_opt.lights) s_surface[y][x] = 0;
         s_view[y][x] = mix(s_rgb[roof[ty * wide + tx]], v.haze, part);
         s_depth[y][x] = z;
       }
@@ -7916,6 +8042,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
           else if (r->shade) colour = mix(colour, 0, r->shade);
           // Above the lamp line, fade the upper courses into the vault.
           if (s_king && up >= ARCH_H) colour = mix(colour, 0, 60 + up - ARCH_H);
+          if (g_opt.lights) s_surface[y][x] = wall_light(style, r, up, column, pixel);
           s_view[y][x] = mix(colour, v.haze, part);
           s_depth[y][x] = z;
         }
@@ -7955,7 +8082,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     // At Saturn's tight return the lens crosses the outside pipe
     // while the bike is still grazing its brackets.
     const float reach = high_base && k == me && v.lean != 0 ? (s_saturn || s_mars ? PIECE : 2 * SHADOW_LONG) : k_reach;
-    billboard(&v, can[0], CAN_W, CAN_W, CAN_H, AX, AY, rider[k].x, rider[k].y, rider[k].z, reach);
+    billboard(&v, can[0], CAN_W, CAN_W, CAN_H, AX, AY, rider[k].x, rider[k].y, rider[k].z, reach, false);
     int blank = 0;
     while (blank < AY * CAN_W && !can[0][blank]) blank++;
     tall[k] = AY - blank / CAN_W;
@@ -7963,6 +8090,12 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   if (s_sewer) sewer_bats(&v);
   const bool crane = (s_fans || s_spike_walls || s_black || s_king) && recovery_cranes(&v, rider);
   things(&v, crane);
+  if (g_opt.lights) {
+    const LightCamera camera = {v.x, v.y, v.h, v.fx, v.fy, v.focal, FLOOR_BACK, width, top, bottom, v.horizon};
+    LightPoint at[RIDERS];
+    for (int k = 0; k < RIDERS; k++) at[k] = (LightPoint){rider[k].x, rider[k].y, rider[k].z};
+    lights_chase(&camera, s_view, s_depth, s_surface, at, s_posts, s_lamps);
+  }
   hands(&v, rider, tall);
   if (first_city || s_streets || s_island || s_chain || s_sewer || s_circuit || s_base) turn_signal(&v, p);
   s_high = s_low;
@@ -7977,18 +8110,20 @@ bool chase_apply(int width, int height) {
   const bool split = wide_split();
   // The track is kept once for the views of all players, who are on the same one: the first
   // who finds it out of date makes it, while nobody else looks at it.
-#define UP_TO_DATE (s_made && from == s_made_from && s_sky_of == style)
+  const bool night = g_opt.lights && g_opt.night;
+#define UP_TO_DATE (s_made && from == s_made_from && s_sky_of == style && s_moon == night)
   for (crew_read(); !UP_TO_DATE; crew_read()) {
     crew_read_done();
     crew_write();
     if (!s_made || from != s_made_from) {
       s_made = make();
+      if (s_made) find_posts(style);
       s_made_from = from;
       s_makes++;
       find_pixels();
       find_lists();
     }
-    if (s_sky_of != style) sky_paint(style);
+    if (s_sky_of != style || s_moon != night) sky_paint(style, night);
     const bool made = s_made;
     crew_write_done();
     if (!made) return false;
@@ -8004,6 +8139,7 @@ bool chase_apply(int width, int height) {
   for (int i = 0; i < 256; i++) s_rgb[i] = (u32)l[g.cgram[i] & 31] << 16 | (u32)l[g.cgram[i] >> 5 & 31] << 8 | l[g.cgram[i] >> 10 & 31];
   for (int p = 0; p < (split ? 2 : 1); p++) view(p, width, p ? height / 2 : 0, split && !p ? height / 2 : height, split, style);
   crew_read_done();
+  if (g_opt.defer_chase) return true;
   // The panel stays where the game has it: its own layer, and the sprites in front of everything.
   for (int y = 0; y < height; y++)
     for (int x = 0; x < width; x++) {
@@ -8015,4 +8151,4 @@ bool chase_apply(int width, int height) {
 }
 
 int chase_makes(void) { return s_makes; }
-void chase_make_room(void) { MAKE_ROOM(p_view); MAKE_ROOM(p_depth); }
+void chase_make_room(void) { MAKE_ROOM(p_view); MAKE_ROOM(p_depth); MAKE_ROOM(p_surface); }

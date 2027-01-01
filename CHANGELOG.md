@@ -2,6 +2,20 @@
 
 Newest first. The version is in `VERSION`.
 
+## 0.3.1 - night racing in the chase camera
+- The visual overhaul now works in the chase camera. Headlights turn with each bike, brake lights
+  reflect on the road, and shadows soften as riders jump. Torches, lamps and explosions cast a glow.
+- Choose Night to race under the stars. City windows light up and street lamps cast pools of light
+  beneath their arms. The race panel and direction hand stay bright.
+- Beach water moves in both views. Ripples and glints follow the water as the camera turns.
+- F6 changes the visual effects and F9 changes the race view independently. Both shortcuts show the
+  current camera and visual overhaul setting together.
+- The chase camera now shares terrain and lighting work across CPU cores to speed up races,
+  especially at night with the visual overhaul enabled. When interpolating motion on high-refresh
+  displays, the single-player camera skips drawing frames that would never reach the screen.
+- RecompLauncher recognizes two verified ZIPs, one per region, alongside the raw cartridge dumps.
+  Easy Setup shows the version it builds and the region it verified.
+
 ## 0.3.0 - all 30 tracks from behind
 - Press F9 during a race to try the updated chase camera. All 30 tracks now have course-specific scenery,
   with replay tests for both the USA and European releases.

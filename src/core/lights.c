@@ -10,8 +10,10 @@
 //
 // Nothing of this reaches the game. It is a step after the PPU, on the picture alone.
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 #include "lights.h"
+#include "crew.h"
 #include "widescreen.h"
 
 PER_VIEW u16 (*g_light_tag_room)[MAX_H][MAX_W];
@@ -333,11 +335,12 @@ static void survey(void) {
 
 // What a place on the track is: ground, and how high; or none, and then the top of the wall
 // that stands there, NOWHERE without one.
-static bool ground(float x, float y, float *h) {
+typedef struct { const u8 *map; const s16 *level; } Terrain;
+static bool terrain_at(Terrain terrain, float x, float y, float *h) {
   int cx = (int)x >> 4, cy = (int)y >> 4;
   *h = NOWHERE;
   if (x < 0 || y < 0 || cx >= GRID || cy >= GRID) return false;
-  int what = s_map[cy * GRID + cx], level = s_level[cy * GRID + cx];
+  int what = terrain.map[cy * GRID + cx], level = terrain.level[cy * GRID + cx];
   if (level < 0) {
     if (what) *h = what >> 4 == NO_LEVEL ? ENDLESS : (float)((what >> 4) * PATCH);
     return false;
@@ -355,6 +358,10 @@ static bool ground(float x, float y, float *h) {
   }
   *h = level + rise;
   return true;
+}
+
+static bool ground(float x, float y, float *h) {
+  return terrain_at((Terrain){s_map, s_level}, x, y, h);
 }
 
 // Ground that scenery stands in front of. The game draws a rider there behind the upper layer of
@@ -422,17 +429,21 @@ static const Spot *spot(int cx, int cy, float x, float y) {
 
 // Light goes straight, from a lamp to a place on the ground. A wall higher than its way stops
 // it, and so does a step up in the ground; a ramp does not, nor a drop.
-static bool reaches(float x, float y, float base, float h, const Spot *to) {
+static bool clear_path(Terrain terrain, float x, float y, float base, float h, const Spot *to) {
   float dx = to->x - x, dy = to->y - y, last = base;
   int n = (int)(sqrtf(dx * dx + dy * dy) / (PATCH / 2));
   for (int i = 1; i < n; i++) {
     float t = (float)i / n, at;
-    if (ground(x + dx * t, y + dy * t, &at)) {
+    if (terrain_at(terrain, x + dx * t, y + dy * t, &at)) {
       if (at > last + 10) return false;
       last = at;
     } else if (at > h + (to->h - h) * t) return false;
   }
   return to->h <= last + 10;
+}
+
+static bool reaches(float x, float y, float base, float h, const Spot *to) {
+  return clear_path((Terrain){s_map, s_level}, x, y, base, h, to);
 }
 
 static int word(const u8 *p) { return (s16)(p[0] | p[1] << 8); }
@@ -585,11 +596,10 @@ static void footing(int top, int bottom, int width, int w, int h) {
 // middle shows as a round, brighter spot; ON_GROUND is for what lies under it.
 #define ON_GROUND 0
 static const float k_reared_back[] = {0, 5, 11}, k_reared_up[] = {0, 11, 15}, k_reared_climb[] = {0, 0.5f, 0.85f}; // by Lamp.reared
-static float shine(const Machine *m, const Bike *now, float tx, float ty, float up, float facing) {
+static float beam(const Machine *m, const Bike *now, const Lamp *pose, float tx, float ty, float up, float facing) {
   float along = tx * now->hx + ty * now->hy, across = tx * now->hy - ty * now->hx, lamp = 0;
   // A bike reared up on its back wheel carries its lamp further back and higher, and the lamp
   // looks up: the beam climbs as it goes, leaves the road, and meets what stands higher up.
-  const Lamp *pose = s_pose[now - s_bike];
   const int reared = pose ? pose->reared : 0;
   const float ahead = m->ahead - k_reared_back[reared], high = m->high + k_reared_up[reared], climb = k_reared_climb[reared];
   for (int i = 0; i < m->lamps; i++) {
@@ -610,6 +620,10 @@ static float shine(const Machine *m, const Bike *now, float tx, float ty, float 
     }
   }
   return lamp;
+}
+
+static float shine(const Machine *m, const Bike *now, float tx, float ty, float up, float facing) {
+  return beam(m, now, s_pose[now - s_bike], tx, ty, up, facing);
 }
 
 // The headlights and brake lights of a view, onto its cells. A beam lies on the ground: every
@@ -799,6 +813,30 @@ static void street_lamps(int width, int top, int bottom, int w, int h) {
     }
 }
 
+static void spread(int w, int h) {
+  for (int c = 0; c < 3; c++) {
+    for (int y = 0; y < h; y++) memcpy(s_wide[c][y], s_light[c][y], w * sizeof(float));
+    blur(s_light[c], w, h, NEAR);
+    blur(s_wide[c], w, h, FAR);
+    for (int y = 0; y < h; y++)
+      for (int x = 0; x < w; x++) s_light[c][y][x] = (k_near * s_light[c][y][x] + k_far * s_wide[c][y][x]) * (s_night ? k_night_glow : 1);
+  }
+}
+
+static inline u32 illuminate(u32 colour, const float l[3], float most, float dark, float glint, bool shines, bool room, bool sprite, bool known, bool night) {
+  float gain = 1 / (1 + k_knee * most);
+  if (shines) gain *= k_self;
+  u32 out = 0;
+  for (int c = 0; c < 3; c++) {
+    float v0 = (float)(colour >> (16 - 8 * c) & 255) * (1 - k_shadow * dark), lit = l[c] * gain;
+    if (room) v0 = (float)((colour >> 16 & 255) + (colour >> 8 & 255) + (colour & 255)) / 3 * k_pane[c] * k_pane_gain;
+    const float answer = (night ? k_night_lit : k_lit) * (1 + k_polish * glint), air = ((known ? k_haze_rider : k_haze) + k_glint * glint) * 255;
+    int v = (int)(night ? v0 * ((shines ? 1 : sprite ? k_night_riders[c] : k_night[c]) + lit * answer) + lit * air + 0.5f : v0 + v0 * lit * answer + lit * air + 0.5f);
+    out |= (u32)(v > 255 ? 255 : v) << (16 - 8 * c);
+  }
+  return out;
+}
+
 // One view: the whole picture, or one half of the split screen, whose lights stay in their half.
 static void light_view(int width, int top, int bottom) {
   const int w = (width + CELL - 1) / CELL, h = (bottom - top + CELL - 1) / CELL;
@@ -836,13 +874,7 @@ static void light_view(int width, int top, int bottom) {
       any = true;
     }
   }
-  for (int c = 0; c < 3 && any; c++) {
-    for (int y = 0; y < h; y++) memcpy(s_wide[c][y], s_light[c][y], w * sizeof(float));
-    blur(s_light[c], w, h, NEAR);
-    blur(s_wide[c], w, h, FAR);
-    for (int y = 0; y < h; y++)
-      for (int x = 0; x < w; x++) s_light[c][y][x] = (k_near * s_light[c][y][x] + k_far * s_wide[c][y][x]) * (s_night ? k_night_glow : 1);
-  }
+  if (any) spread(w, h);
   if (s_night) street_lamps(width, top, bottom, w, h);
   for (int c = 0; c < 3; c++)
     for (int y = 0; y < h; y++) {
@@ -912,17 +944,7 @@ static void light_view(int width, int top, int bottom) {
       if (most < 0.004f && dark < 0.004f && !s_night) continue;
       const bool lamp = s_night && dusk(tag[x], x + ox, y + oy) > 0, room = lamp && ROOMS;
       const bool shines = WEIGHT(tag[x]) > 0 || lamp;
-      float gain = 1 / (1 + k_knee * most);
-      if (shines) gain *= k_self;
-      u32 out = 0;
-      for (int c = 0; c < 3; c++) {
-        float v0 = (float)(px[x] >> (16 - 8 * c) & 255) * (1 - k_shadow * dark), lit = l[c] * gain;
-        if (room) v0 = (float)((px[x] >> 16 & 255) + (px[x] >> 8 & 255) + (px[x] & 255)) / 3 * k_pane[c] * k_pane_gain;
-        const float answer = (s_night ? k_night_lit : k_lit) * (1 + k_polish * glint), air = ((known ? k_haze_rider : k_haze) + k_glint * glint) * 255;
-        int v = (int)(s_night ? v0 * ((shines ? 1 : LAYER(tag[x]) == LIGHT_OBJ ? k_night_riders[c] : k_night[c]) + lit * answer) + lit * air + 0.5f : v0 + v0 * lit * answer + lit * air + 0.5f);
-        out |= (u32)(v > 255 ? 255 : v) << (16 - 8 * c);
-      }
-      px[x] = out;
+      px[x] = illuminate(px[x], l, most, dark, glint, shines, room, LAYER(tag[x]) == LIGHT_OBJ, known, s_night);
     }
   }
 }
@@ -967,6 +989,49 @@ static u32 chance(int a, int b) {
   return x ^ x >> 16;
 }
 
+// Both cameras sample the same crossing waves in coordinates of the
+// track artwork. In perspective the displaced colour has to come from
+// the track itself, before the nearer objects are drawn over it.
+struct LightWaves { float a[SWAY_A], b[SWAY_B], c[SWAY_C], d[SWAY_D]; int now; };
+static PER_VIEW LightWaves s_waves;
+
+static void swell(LightWaves *waves, float t) {
+  waves->now = (int)t;
+  for (int i = 0; i < SWAY_A; i++) waves->a[i] = 1.3f * sinf(6.2831853f * i / SWAY_A + t * 0.085f);
+  for (int i = 0; i < SWAY_B; i++) waves->b[i] = 0.7f * sinf(6.2831853f * i / SWAY_B - t * 0.05f);
+  for (int i = 0; i < SWAY_C; i++) waves->c[i] = 0.9f * sinf(6.2831853f * i / SWAY_C + t * 0.06f);
+  for (int i = 0; i < SWAY_D; i++) waves->d[i] = 0.5f * sinf(6.2831853f * i / SWAY_D + t * 0.04f);
+}
+
+const LightWaves *lights_swell(void) {
+  swell(&s_waves, (float)s_clock - g_light_back);
+  return &s_waves;
+}
+
+int lights_wave(const LightWaves *waves, int ink, int u, int v, float *dx, float *dy) {
+  const float a = waves->a[wrap(v, SWAY_A)] + waves->b[wrap(u + v, SWAY_B)];
+  const float b = waves->c[wrap(u, SWAY_C)] + waves->d[wrap(u - 2 * v, SWAY_D)];
+  *dx = 0.5f * a - b;
+  *dy = 0.5f * a + b;
+  if (rim(ink)) return (int)(45 + 20 * a);
+  if (!open_sea(ink)) return 0;
+  const int now = waves->now;
+  const int cu = cell_of(u, WAVELET_W), cv = cell_of(v, WAVELET_H);
+  const u32 h = chance(cu, cv);
+  const int every = 150 + (h >> 4) % 120, age = (now + (h >> 12) % every) % every;
+  const int x = u - cu * WAVELET_W - (int)((h >> 20) % (WAVELET_W - 6)) + (age >> 3);
+  const int y = v - cv * WAVELET_H - (int)((h >> 26) % WAVELET_H);
+  if (h % 5 < 2 && age < WAVELET_LIFE && !y && x >= 0 && x < 5)
+    return age >= 16 && age < 40 ? 72 : 36;
+  if (g_opt.night || h % 4) return 0;
+  const int period = 50 + (h >> 4) % 90, since = now + (int)((h >> 12) % period), flash = since % period;
+  if (flash >= GLINT_LIFE) return 0;
+  const u32 where = chance((int)(h >> 8), since / period);
+  const int dist = abs(u - cu * WAVELET_W - (int)(where % WAVELET_W)) +
+                   abs(v - cv * WAVELET_H - (int)((where >> 8) % WAVELET_H));
+  return !dist ? 220 - 28 * abs(5 - flash) : dist == 1 && flash >= 3 && flash <= 7 ? 96 : 0;
+}
+
 static void sea(int width, int top, int bottom) {
   const int mid = (top + bottom) / 2;
   if (!s_known[mid]) return;
@@ -991,11 +1056,9 @@ static void sea(int width, int top, int bottom) {
     memcpy(s_sea[y], g_fb[y], width * sizeof(u32));
   }
   if (!any) return;
-  float a[SWAY_A], b[SWAY_B], c[SWAY_C], d[SWAY_D];
-  for (int i = 0; i < SWAY_A; i++) a[i] = 1.3f * sinf(6.2831853f * i / SWAY_A + t * 0.085f);
-  for (int i = 0; i < SWAY_B; i++) b[i] = 0.7f * sinf(6.2831853f * i / SWAY_B - t * 0.05f);
-  for (int i = 0; i < SWAY_C; i++) c[i] = 0.9f * sinf(6.2831853f * i / SWAY_C + t * 0.06f);
-  for (int i = 0; i < SWAY_D; i++) d[i] = 0.5f * sinf(6.2831853f * i / SWAY_D + t * 0.04f);
+  LightWaves waves;
+  swell(&waves, t);
+  const float *a = waves.a, *b = waves.b, *c = waves.c, *d = waves.d;
   for (int y = top; y < bottom; y++) {
     const int v = y + oy;
     const float along = a[wrap(v, SWAY_A)];
@@ -1152,11 +1215,7 @@ static void sea(int width, int top, int bottom) {
     }
 }
 
-void lights_apply(int width, int height) {
-  if (!wide_scene()) { // the palette only means this while a track is on the screen
-    memset(s_who, SOMEONE, sizeof s_who);
-    return;
-  }
+static void prepare(void) {
   int style = (g.wram[COURSE] | g.wram[COURSE + 1] << 8) / PER_STYLE;
   survey();
   s_night = g_opt.night && g.wram[GAME] == RACING && style < STYLES; // not behind the letters of the title
@@ -1170,10 +1229,212 @@ void lights_apply(int width, int height) {
     s_pose[k] = pose_of(&k_machine[s_who[k]], &s_bike[k]);
     if (s_who[k] == KARBUNKLE && s_bike[k].on && s_bike[k].air && g.cgram[128 + k * 16 + SIGN_A] == k_machine[KARBUNKLE].sign[0]) s_jet = k;
   }
+}
+
+// The chase picture has no single offset into the game's drawing. Work
+// back along each ray instead. The last thing to win the depth test gives
+// both the surface the beam strikes and the colour that can cast a halo.
+static float emission(u16 tag) {
+  if (tag & LIGHT_DULL) return 0;
+  if (tag == LIGHT_BULB) return s_night ? 1 : 0;
+  if ((tag & 0xff00) == LIGHT_GLASS) return s_night ? s_dusk[tag & 255] : 0;
+  return WEIGHT(tag);
+}
+
+static inline float halo(const float a[CH][CW], int x, int y, float fx, float fy) {
+  float up = a[y][x] + (a[y][x + 1] - a[y][x]) * fx;
+  float down = a[y + 1][x] + (a[y + 1][x + 1] - a[y + 1][x]) * fx;
+  return up + (down - up) * fy;
+}
+
+u32 lights_horizon(u32 colour) {
+  u32 dark = 0;
+  for (int c = 0; c < 3; c++) {
+    int shift = 16 - 8 * c;
+    dark |= (u32)((colour >> shift & 255) * k_night[c] + 0.5f) << shift;
+  }
+  return dark;
+}
+
+enum { SLICE = 64, SLICES = 32, EMITTER = 0x1000 };
+typedef struct { int bikes, posts; u8 bike[RIDERS]; LightPoint post[LAMPS]; } Slice;
+
+// The blur crosses row boundaries, so finish it once, then shade
+// independent rows. Everything a worker reads belongs to this view.
+typedef struct {
+  const LightCamera *camera;
+  u32 (*picture)[MAX_W];
+  const float (*depth)[MAX_W];
+  const u16 (*surface)[MAX_W];
+  const LightPoint *riders;
+  const Bike *bikes;
+  const Lamp *const *pose;
+  const Machine *lamps;
+  const Slice *slices;
+  const float (*glow)[CH][CW];
+  const int *ix;
+  const float *fx;
+  Terrain terrain;
+  int height, jet;
+  bool any, night, rooms;
+} LightPass;
+
+static void light_rows(const void *context, int first, int end) {
+  const LightPass *pass = context;
+  const LightCamera *v = pass->camera;
+  const float half = v->width * 0.5f;
+  const int h = pass->height;
+  for (int y = v->top + first; y < v->top + end; y++) {
+    float cy = fminf(h - 1, fmaxf(0, (y - v->top + 0.5f) / CELL - 0.5f));
+    int iy = (int)cy < h - 1 ? (int)cy : h - 2;
+    const float slope = (v->horizon - y - 0.5f) / v->focal;
+    for (int x = 0; x < v->width; x++) {
+      const bool shines = (pass->surface[y][x] & EMITTER) != 0;
+      const u16 tag = pass->surface[y][x] & ~EMITTER;
+      const bool road = tag == LIGHT_ROAD;
+      const float z = pass->depth[y][x] - (road || tag == LIGHT_STEP ? v->bias : 0);
+      if (z < 0 || z >= SLICES * SLICE) continue; // sky, painted for this time of day
+      const Slice *nearby = &pass->slices[(int)z / SLICE];
+      if (!pass->night && !pass->any && !nearby->bikes) continue;
+      const bool sprite = LAYER(tag) == LIGHT_OBJ;
+      const int ink = tag & 255, owner = sprite && ink >= 128 && ink < 128 + RIDERS * 16 ? (ink - 128) / 16 : -1;
+      const float across = (x + 0.5f - half) * z / v->focal;
+      const float wx = v->x + z * v->fx - across * v->fy, wy = v->y + z * v->fy + across * v->fx, up = v->height + z * slope;
+      float l[3] = {0}, glint = 0;
+      if (pass->any) for (int c = 0; c < 3; c++) l[c] = halo(pass->glow[c], pass->ix[x], iy, pass->fx[x], cy - iy);
+      for (int j = 0; j < nearby->posts; j++) {
+        const LightPoint *p = &nearby->post[j];
+        const float dx = wx - p->x, dy = wy - p->y, dz = up - p->h;
+        float d = (dx * dx + dy * dy + dz * dz) / (POOL_WIDE * POOL_WIDE);
+        if (d >= 1 || dz < -12) continue;
+        const float pool = k_pool * (1 - d) * (1 - d);
+        for (int c = 0; c < 3; c++) l[c] += pool * k_lamp[c];
+      }
+      if (owner >= 0) {
+        const Machine *m = &pass->lamps[owner];
+        glint = m->chrome >> (ink & 15) & 1 ? 1 : m->metal >> (ink & 15) & 1 ? k_dull : 0;
+      }
+      for (int j = 0; j < nearby->bikes; j++) {
+        const int k = nearby->bike[j];
+        const Bike *b = &pass->bikes[k];
+        const Machine *m = &pass->lamps[k];
+        const LightPoint *at = &pass->riders[k];
+        const float dx = wx - at->x, dy = wy - at->y, dz = up - at->h;
+        const float along = dx * b->hx + dy * b->hy, side = dx * b->hy - dy * b->hx;
+        if (owner == k) {
+          // A lamp shows when this bike faces the lens. Its brake
+          // shows on the other side, just above the back wheel.
+          const float facing = b->hx * v->fx + b->hy * v->fy;
+          if (facing < 0) {
+            float a = fabsf(side) - m->apart / 2, h0 = dz - m->high;
+            float spot = 1 - (a * a + h0 * h0) / 64;
+            if (spot > 0) for (int c = 0; c < 3; c++) l[c] -= facing * spot * spot * m->colour[c] * k_own;
+          }
+          if (m->brake && facing > 0 && (b->brake || pass->night)) {
+            // The rear lens is a few pixels above the anchor in
+            // the drawing from behind. Keep its red at night.
+            const float d = 1 - (side * side + (dz - 4) * (dz - 4)) / 64;
+            const float power = (pass->night ? 0.60f : 0) + 4.0f * b->brake / BRAKE_FRAMES;
+            if (d > 0) for (int c = 0; c < 3; c++) l[c] += facing * d * d * m->brake * k_brake[c] * power;
+          }
+          if (k == pass->jet && dz < JET_BELOW && (ink & 15) == SIGN_A)
+            for (int c = 0; c < 3; c++) l[c] += k_jet[c];
+          continue;
+        }
+        if (b->brake && m->brake && along < 0 && fabsf(dz) < 12) {
+          const float d = 1 - ((along + REAR) * (along + REAR) + side * side) / (22 * 22);
+          if (d > 0) for (int c = 0; c < 3; c++) l[c] += d * d * m->brake * k_brake[c] * b->brake / BRAKE_FRAMES;
+        }
+        if (along < 0 || along > m->reach + 40 || fabsf(side) > 10 + along * m->spread || dz < -48) continue;
+        float lit = beam(m, b, pass->pose[k], dx, dy, road ? 0 : dz, road ? ON_GROUND : 1);
+        if (lit < 0.003f) continue;
+        if (road && !clear_path(pass->terrain, at->x, at->y, at->h, at->h + m->high, &(Spot){.x = wx, .y = wy, .h = up})) continue;
+        if (dz < -8) lit *= (48 + dz) / 40;
+        lit *= m->power * (pass->night ? k_night_beam : 1) * (road ? 1 : k_wall);
+        for (int c = 0; c < 3; c++) l[c] += lit * m->colour[c];
+      }
+      float most = l[0] > l[1] ? l[0] : l[1];
+      if (l[2] > most) most = l[2];
+      if (most < 0.004f && !pass->night) continue;
+      const bool room = shines && pass->rooms && (tag & 0xff00) == LIGHT_GLASS;
+      const u32 colour = tag == LIGHT_BULB && pass->night ? 0xffe399 : pass->picture[y][x];
+      pass->picture[y][x] = illuminate(colour, l, most, 0, glint, shines, room, sprite, owner >= 0, pass->night);
+    }
+  }
+}
+
+void lights_chase(const LightCamera *v, u32 picture[][MAX_W], const float depth[][MAX_W],
+                  u16 surface[][MAX_W], const LightPoint *riders, const LightPoint *posts, int count) {
+  prepare();
+  const int w = (v->width + CELL - 1) / CELL, h = (v->bottom - v->top + CELL - 1) / CELL;
+  bool any = false;
+  for (int c = 0; c < 3; c++)
+    for (int y = 0; y < h; y++) memset(s_light[c][y], 0, w * sizeof(float));
+  for (int y = v->top; y < v->bottom; y++)
+    for (int x = 0; x < v->width; x++) {
+      const u16 tag = surface[y][x];
+      float power = emission(tag);
+      if (!power) continue;
+      surface[y][x] |= EMITTER;
+      // A window can fill half the picture as the camera passes it.
+      // Let the glass shine without washing out the whole street.
+      const bool room = ROOMS && (tag & 0xff00) == LIGHT_GLASS;
+      const float *tint = room ? k_pane : tag == LIGHT_BULB ? k_lamp : NULL;
+      power *= (room ? 0.18f : 0.6f) / (CELL * CELL);
+      for (int c = 0; c < 3; c++) {
+        const float value = tint ? tint[c] * tint[c] : s_linear[picture[y][x] >> (16 - 8 * c) & 255];
+        s_light[c][(y - v->top) / CELL][x / CELL] += power * value;
+      }
+      any = true;
+    }
+  if (any) spread(w, h);
+
+  // Index the lights by distance along the camera axis. The near bike
+  // needn't be tested on the far scenery, or a distant lamp on the rider.
+  Slice slice[SLICES] = {0};
+  Machine lamp[RIDERS];
+  for (int k = 0; k < RIDERS; k++) {
+    lamp[k] = k_machine[s_who[k]];
+    if (!s_bike[k].on) continue;
+    // Foreshortening hides the first part of the beam behind the
+    // machine. Give the same cone a longer throw in this view.
+    lamp[k].reach *= 1.65f;
+    const float z = (riders[k].x - v->x) * v->fx + (riders[k].y - v->y) * v->fy;
+    const float radius = lamp[k].reach * 1.2f + 48;
+    for (int i = 0; i < SLICES; i++)
+      if (z + radius > i * SLICE && z - radius < (i + 1) * SLICE) slice[i].bike[slice[i].bikes++] = (u8)k;
+  }
+  for (int k = 0; s_night && k < count; k++) {
+    const float z = (posts[k].x - v->x) * v->fx + (posts[k].y - v->y) * v->fy;
+    for (int i = 0; i < SLICES; i++)
+      if (z + POOL_WIDE > i * SLICE && z - POOL_WIDE < (i + 1) * SLICE && slice[i].posts < LAMPS)
+        slice[i].post[slice[i].posts++] = posts[k];
+  }
+  int ix[MAX_W];
+  float fx[MAX_W];
+  for (int x = 0; x < v->width; x++) {
+    const float cell = fminf(w - 1, fmaxf(0, (x + 0.5f) / CELL - 0.5f));
+    ix[x] = (int)cell < w - 1 ? (int)cell : w - 2;
+    fx[x] = cell - ix[x];
+  }
+  const LightPass pass = {
+    v, picture, depth, surface, riders, s_bike, s_pose, lamp, slice, s_light, ix, fx,
+    {s_map, s_level}, h, s_jet, any, s_night, ROOMS
+  };
+  crew_split(v->bottom - v->top, 8, light_rows, &pass);
+}
+
+void lights_apply(int width, int height) {
+  if (!wide_scene()) { // the palette only means this while a track is on the screen
+    memset(s_who, SOMEONE, sizeof s_who);
+    return;
+  }
+  prepare();
+  if (g_opt.defer_chase) return; // remember who owns each lamp even during a palette flash
   const bool split = wide_split();
   for (int view = 0; view < (split ? 2 : 1); view++) {
     const int top = view ? height / 2 : 0, bottom = split && !view ? height / 2 : height;
-    if (style == BEACH) sea(width, top, bottom);
+    if (s_style == BEACH) sea(width, top, bottom);
     light_view(width, top, bottom);
   }
 }

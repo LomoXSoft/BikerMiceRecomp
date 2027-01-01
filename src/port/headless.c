@@ -74,7 +74,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--no-sprite-limit")) g_opt.no_sprite_limit = true;
     else if (!strcmp(argv[i], "--new-art")) g_opt.new_art = true;
     else if (!strcmp(argv[i], "--lights")) g_opt.lights = true;
-    else if (!strcmp(argv[i], "--in-turn")) g_crew_in_turn = true; // the pictures of a party one after the other
+    else if (!strcmp(argv[i], "--in-turn")) g_crew_in_turn = true; // serial views and rendering for comparison
     else if (!strcmp(argv[i], "--behind")) g_opt.chase = true;
     else if (OPT("--behind-from")) behind_from = atoi(argv[++i]); // like pressing F9 during a race
     else if (!strcmp(argv[i], "--night")) g_opt.lights = g_opt.night = true;

@@ -7,8 +7,7 @@ import tempfile
 from lockstep import B, DOWN, START, taps
 
 
-def practice(name, course, ride, check, end, every):
-    exe, rom = sys.argv[1:3]
+def practice_input(rom, course, ride):
     data = Path(rom).read_bytes()
     pal = data[len(data) % 1024 + 0x7fd9] >= 2
     delay = 100 if pal else 0
@@ -21,6 +20,12 @@ def practice(name, course, ride, check, end, every):
     events += taps(DOWN, 2010, 2010 + round_index * 20, 20)
     events += taps(B, max(2050, 2010 + round_index * 20), 3220, 80) + [(3300, B)] + list(ride(pal))
     script = ','.join(f'{f + delay}:{m:#x}' for f, m in events)
+    return script, delay
+
+
+def practice(name, course, ride, check, end, every):
+    exe, rom = sys.argv[1:3]
+    script, delay = practice_input(rom, course, ride)
     end += delay
     cmd = [exe, rom, '--frames', str(end), '--hash', '50', '--extra', '72', '--input', script]
     with tempfile.TemporaryDirectory() as tmp:
@@ -33,5 +38,5 @@ def practice(name, course, ride, check, end, every):
         switch = (2800 + delay) // 50
         if a[switch - 2] == b[switch - 2] or a[switch + 1:] != b[switch + 1:]:
             sys.exit(f'switching cameras changed the {name} race')
-        check(Path(tmp), pal)
+        check(Path(tmp), bool(delay))
     print(f'same {name} race through the fade and the camera switch')

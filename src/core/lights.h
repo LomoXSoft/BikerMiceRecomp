@@ -21,3 +21,21 @@ bool lights_shadow(int tile, int palette); // this sprite is a shadow: the PPU l
 bool lights_dull(int tile, int palette);   // this sprite does not shine, whatever its colours: the PPU marks it LIGHT_DULL
 void lights_line(int line);               // while the PPU draws it: which part of the track it shows
 void lights_apply(int width, int height); // on g_fb, once the picture is complete
+
+// The chase camera has its own depth and palette buffers. Road samples
+// carry a depth bias for the wheels, removed before projecting light.
+// Untagged scenery uses the upper layer's palette, sprites use LIGHT_OBJ.
+enum { LIGHT_ROAD = 0x100, LIGHT_STEP, LIGHT_GLASS = 0x200, LIGHT_BULB = 0x300 };
+typedef struct { float x, y, h; } LightPoint;
+typedef struct {
+  float x, y, height, fx, fy, focal, bias;
+  int width, top, bottom, horizon;
+} LightCamera;
+
+typedef struct LightWaves LightWaves;
+const LightWaves *lights_swell(void);
+int lights_wave(const LightWaves *waves, int ink, int u, int v, float *dx, float *dy);
+u32 lights_horizon(u32 colour);
+// The surface tags are scratch space. Lighting marks the pixels that glow.
+void lights_chase(const LightCamera *camera, u32 picture[][MAX_W], const float depth[][MAX_W],
+                  u16 surface[][MAX_W], const LightPoint *riders, const LightPoint *posts, int count);

@@ -206,7 +206,9 @@ try {
     if (-not $interactive) { [Console]::Out.WriteLine("wrong-input game $($_.Exception.Message)") }
     throw
   }
-  Say "Dump: $($rom.region)"
+  $regionName = if ($rom.region -eq 'usa') { 'USA' } else { 'Europe' }
+  Say "Verified $regionName ROM (SHA-1)"
+  $buildLabel = "Building v$version for $regionName"
 
   # ---- tools
   $missing = @($DOWNLOADS.Keys | Where-Object { -not (Test-Path -LiteralPath (Join-Path $tools "$_\.sha256")) })
@@ -244,13 +246,13 @@ try {
     ROM_USA = $(if ($rom.region -eq 'usa') { $image } else { 'none' })
     ROM_EUR = $(if ($rom.region -eq 'eur') { $image } else { 'none' })
   }
-  Show-Progress 0.72 'Preparing the build'
+  Show-Progress 0.72 "Verified $regionName ROM. Preparing v$version"
   $build = Join-Path $work 'build'
   Invoke-Tool $cmake (@('-G', 'Ninja', '-S', $src, '-B', $build) + @($define.Keys | ForEach-Object { "-D$_=$($define[$_].Replace('\', '/'))" })) $work
-  Show-Progress 0.75 'Building the game'
+  Show-Progress 0.75 $buildLabel
   Invoke-Tool $cmake @('--build', $build, '--target', 'bikermice') $work {
     param($line)
-    if ($line -match '^\[(\d+)/(\d+)\]') { Show-Progress (0.75 + 0.23 * $Matches[1] / $Matches[2]) "Building the game ($($Matches[1]) of $($Matches[2]))" }
+    if ($line -match '^\[(\d+)/(\d+)\]') { Show-Progress (0.75 + 0.23 * $Matches[1] / $Matches[2]) "$buildLabel ($($Matches[1]) of $($Matches[2]))" }
   }
 
   # ---- put it in place
@@ -261,7 +263,7 @@ try {
   $other = Join-Path $romDir "$(if ($rom.region -eq 'usa') { 'eur' } else { 'usa' }).sfc" # this build cannot run it
   if (Test-Path -LiteralPath $other) { Remove-Item -LiteralPath $other -Force }
   Remove-Item -LiteralPath $(if ($delete) { $tools } else { $work }) -Recurse -Force
-  Show-Progress 1 'Done'
+  Show-Progress 1 "Done. Biker Mice from Mars v$version ($regionName)"
 
   if ($interactive) {
     $exe = Join-Path $gameDir 'bikermice.exe'

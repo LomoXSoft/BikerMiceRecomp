@@ -11,6 +11,11 @@ bool crew_begin(int n, void (*job)(int k));
 void crew_end(void); // waits until all are done
 extern bool g_crew_in_turn; // tests: one after the other, so that none can disturb another
 
+// Render disjoint ranges of one view, returning after all finish.
+// Pass the caller's view data explicitly. Workers have their own PER_VIEW state.
+typedef void (*CrewRange)(const void *context, int first, int end);
+void crew_split(int count, int step, CrewRange draw, const void *context);
+
 // For what all of them read and one of them makes when it is out of date.
 void crew_read(void);
 void crew_read_done(void);

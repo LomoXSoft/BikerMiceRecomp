@@ -19,7 +19,8 @@ FRAMES, EVERY = 2800, 5
 def main():
     exe, rom = sys.argv[1:3]
     cmd = [exe, rom, '--frames', str(FRAMES), '--hash', str(EVERY), '--multiplayer', '--input', script_of(rom), '--picture']
-    looks = {'as it is': ['0'], 'at night, view 1': ['0', '--night'], 'at night, view 4': ['3', '--night'], 'from behind, view 6': ['5', '--behind']}
+    looks = {'as it is': ['0'], 'at night, view 1': ['0', '--night'], 'at night, view 4': ['3', '--night'], 'from behind, view 6': ['5', '--behind'],
+             'from behind at night, view 6': ['5', '--behind', '--night']}
     runs = {(look, turn): subprocess.Popen(cmd + extra + ['--in-turn'] * turn, stdout=subprocess.PIPE, text=True)
             for look, extra in looks.items() for turn in range(2) if turn == 0 or len(extra) > 1}
     out = {k: [line.split() for line in p.communicate()[0].splitlines()] for k, p in runs.items()}
@@ -37,6 +38,9 @@ def main():
                 sys.exit(f'{look}: another race, {a} vs {p}')
     if not any(a[1] != p[1] for a, p in zip(out['at night, view 1', 0], plain)):
         sys.exit('no night')
+    if not any(a[1] != b[1] and int(a[3]) == VIEWS for a, b in
+               zip(out['from behind at night, view 6', 0], out['from behind, view 6', 0])):
+        sys.exit('no night in chase view')
     print(f'{races} samples of a race identical, {len(looks) - 1} views with their effects')
 
 

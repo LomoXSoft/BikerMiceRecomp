@@ -656,6 +656,15 @@ static void net_status(void) {
   }
 }
 
+static void refresh_picture(void) {
+  if (menu_is_open() && !s_net) redraw();
+}
+
+static void notify_picture(void) {
+  notify("%s  /  Visual overhaul %s", s_cfg.behind ? "From behind" : "From the side",
+         !s_cfg.overhaul ? "off" : s_cfg.night ? "on (night)" : "on");
+}
+
 // Puts a changed setting into effect, whether it came from the menu or from a key.
 static void apply(MenuId id) {
   static bool sized; // a program that starts in fullscreen has no window size yet
@@ -672,13 +681,18 @@ static void apply(MenuId id) {
       if (menu_is_open()) redraw();
       break;
     case M_VSYNC: if (SDL_RenderSetVSync(s_ren, s_cfg.vsync)) notify("V-Sync changes at the next start."); break;
-    case M_SPRITES: case M_OVERHAUL: case M_NIGHT: case M_BEHIND:
+    case M_SPRITES:
       g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
-      g_opt.new_art = s_cfg.overhaul;
-      g_opt.lights = s_cfg.overhaul;
+      refresh_picture();
+      break;
+    case M_OVERHAUL: case M_NIGHT:
+      g_opt.new_art = g_opt.lights = s_cfg.overhaul;
       g_opt.night = s_cfg.overhaul && s_cfg.night;
+      refresh_picture();
+      break;
+    case M_BEHIND:
       g_opt.chase = s_cfg.behind;
-      if (menu_is_open() && !s_net) redraw();
+      refresh_picture();
       break;
     case M_VOLUME: play_riff(RIFF_PICK, s_cfg.volume); break; // to hear how loud it is
     case M_MUSIC: play_riff(RIFF_PICK, s_cfg.volume * s_cfg.music_volume / 100); break;
@@ -981,10 +995,9 @@ int main(int argc, char **argv) {
   }
   s_shot_in = test_frames;
   apply_aspect();
-  g_opt.no_sprite_limit = s_cfg.no_sprite_limit;
-  g_opt.new_art = g_opt.lights = s_cfg.overhaul;
-  g_opt.night = s_cfg.overhaul && s_cfg.night;
-  g_opt.chase = s_cfg.behind;
+  apply(M_SPRITES);
+  apply(M_OVERHAUL);
+  apply(M_BEHIND);
 
   s_win = SDL_CreateWindow(TITLE, SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 768, 672,
                            SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI | (s_cfg.fullscreen ? SDL_WINDOW_FULLSCREEN_DESKTOP : 0));
@@ -1042,8 +1055,8 @@ int main(int argc, char **argv) {
         else if (k == SDLK_F1) menu_open();
         else if (k == SDLK_F11 || (k == SDLK_RETURN && (mod & KMOD_ALT))) { s_cfg.fullscreen = !s_cfg.fullscreen; apply(M_FULLSCREEN); }
         else if (k == SDLK_F4) { s_cfg.interpolate = !s_cfg.interpolate; notify("Motion interpolation %s", s_cfg.interpolate ? "on" : "off"); }
-        else if (k == SDLK_F6) { s_cfg.overhaul = !s_cfg.overhaul; apply(M_OVERHAUL); notify("Visual overhaul %s", s_cfg.overhaul ? "on" : "off"); }
-        else if (k == SDLK_F9) { s_cfg.behind = !s_cfg.behind; apply(M_BEHIND); notify("Race view: %s", s_cfg.behind ? "from behind (experimental)" : "from the side"); }
+        else if (k == SDLK_F6) { s_cfg.overhaul = !s_cfg.overhaul; apply(M_OVERHAUL); notify_picture(); }
+        else if (k == SDLK_F9) { s_cfg.behind = !s_cfg.behind; apply(M_BEHIND); notify_picture(); }
         else if (k == SDLK_F8) { s_cfg.smooth = (s_cfg.smooth + 1) % LOOKS; notify("Picture style: %s", g_look_names[s_cfg.smooth]); }
         else if (!solo) {}
         else if (k == SDLK_F5 || (k && k == s_do_key[DO_SAVE])) shortcut(M_SAVE);
@@ -1109,9 +1122,13 @@ int main(int argc, char **argv) {
           due += period * (1 + 0.01 * SDL_clamp(net_lead(), 0, 3));
         } else {
           for (int i = 0; i < speed; i++) {
-            g_opt.skip_render = s_views && speed == 1 && !step && (between || (k < 3 && due + period <= now)); // it is drawn below, or the next one is
+            // With interpolation the next picture comes from party_between().
+            // Keep the chase camera moving without drawing the race twice.
+            g_opt.defer_chase = between && speed == 1 && !step && !g_party && g_opt.chase && wide_scene();
+            g_opt.skip_render = g_opt.defer_chase ||
+                                (s_views && speed == 1 && !step && (between || (k < 3 && due + period <= now)));
             run_frame(i > 0);
-            g_opt.skip_render = false;
+            g_opt.skip_render = g_opt.defer_chase = false;
             rewind_record();
           }
           due += period;

@@ -365,8 +365,12 @@ static void render_line(int line) {
   u32 *out = g_fb[line - 1];
   if (g.inidisp & 0x80) { if (!g_opt.skip_render) memset(out, 0, W * sizeof *out); return; }
 
-  if (g_opt.skip_render) { // only what the game can observe: the sprite overflow flags
-    if ((g.tm | g.ts) & 0x10) draw_sprites(line);
+  if (g_opt.skip_render) {
+    if ((g.tm | g.ts) & 0x10) draw_sprites(line); // the game can observe the overflow flags
+    if (g_opt.defer_chase && line == ppu_height()) {
+      chase_apply(W, line);
+      if (g_opt.lights) lights_apply(W, line);
+    }
     return;
   }
 
@@ -431,7 +435,7 @@ static void render_line(int line) {
       g_light_under[line - 1][i] = !black && s_main[i].layer == L_BACK && (g.cgwsel & 2) && s_sub[i].layer != L_BACK ? s_sub[i].index : 0;
     }
   }
-  // From behind the bike the picture is another one; the lights are made for the game's own.
+  // The chase camera lights its own surfaces before drawing the panel.
   if (tag && line == ppu_height() && !(g_opt.chase && chase_apply(W, line)) && g_opt.lights) lights_apply(W, line);
 }
 

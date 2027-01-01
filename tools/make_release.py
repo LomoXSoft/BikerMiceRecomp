@@ -48,12 +48,14 @@ def main():
         files = {m.name: t.extractfile(m).read() for m in t.getmembers() if m.isfile()}
 
     version = files['VERSION'].decode().strip()
-    json.loads(files['recomplauncher.json'])
+    # Easy Setup can open a local release newer than the store's checked version.
+    launcher = json.loads(files['recomplauncher.json'])
+    launcher['prepare']['label'] += f' (v{version})'
     for name, data in files.items():
         if name.lower().endswith(('.sfc', '.smc', '.exe', '.dll', '.zip', '.state')) or len(data) > 1 << 20:
             raise SystemExit(f'{name} does not belong in a release')
     pack = {
-        'recomplauncher.json': files['recomplauncher.json'],
+        'recomplauncher.json': (json.dumps(launcher, indent=2, ensure_ascii=False) + '\n').encode(),
         'prepare.bat': files['tools/prepare.bat'],
         'install.bat': files['install.bat'],
         'README.txt': README.format(version=version).replace('\n', '\r\n').encode(),

@@ -1,4 +1,5 @@
 #include <stdint.h>
+#include <stdatomic.h>
 #include "crew.h"
 
 static void (*s_job)(int);
@@ -34,6 +35,7 @@ void crew_write(void) { AcquireSRWLockExclusive(&s_lock); }
 void crew_write_done(void) { ReleaseSRWLockExclusive(&s_lock); }
 #else
 #include <pthread.h>
+#include <unistd.h>
 static pthread_mutex_t s_door = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t s_go = PTHREAD_COND_INITIALIZER, s_done = PTHREAD_COND_INITIALIZER;
 static bool s_wanted[CREW_MAX + 1]; // from the call for work until it is done
@@ -98,4 +100,55 @@ bool crew_begin(int n, void (*job)(int)) {
 void crew_end(void) {
   for (int k = 1; k <= s_busy; k++) end(k);
   s_busy = 0;
+}
+
+// A single camera can borrow the party workers. While drawing a party
+// they already own separate machines, so each draws its whole view.
+// Only the caller sets up a batch, before the crew is woken. Workers
+// claim ranges until none remain and the caller joins them at the end.
+static struct {
+  atomic_int next;
+  int count, step;
+  CrewRange draw;
+  const void *context;
+} s_batch;
+
+static void draw_ranges(int k) {
+  (void)k;
+  for (;;) {
+    int first = atomic_fetch_add_explicit(&s_batch.next, s_batch.step, memory_order_relaxed);
+    if (first >= s_batch.count) return;
+    int end = first + s_batch.step;
+    s_batch.draw(s_batch.context, first, end < s_batch.count ? end : s_batch.count);
+  }
+}
+
+void crew_split(int count, int step, CrewRange draw, const void *context) {
+  if (s_busy || g_crew_in_turn || count <= step) {
+    draw(context, 0, count);
+    return;
+  }
+  static int lanes;
+  if (!lanes) {
+#ifdef _WIN32
+    SYSTEM_INFO info;
+    GetSystemInfo(&info);
+    lanes = (int)info.dwNumberOfProcessors;
+#else
+    lanes = (int)sysconf(_SC_NPROCESSORS_ONLN);
+#endif
+    if (lanes < 1) lanes = 1;
+    if (lanes > CREW_MAX + 1) lanes = CREW_MAX + 1;
+  }
+  atomic_store_explicit(&s_batch.next, 0, memory_order_relaxed);
+  s_batch.count = count;
+  s_batch.step = step;
+  s_batch.draw = draw;
+  s_batch.context = context;
+  if (lanes == 1 || !crew_begin(lanes - 1, draw_ranges)) {
+    draw(context, 0, count);
+    return;
+  }
+  draw_ranges(0);
+  crew_end();
 }

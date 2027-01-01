@@ -10,11 +10,13 @@
     {
       "id": "game",
       "label": "Your Biker Mice from Mars cartridge dump for SNES, USA or Europe (.sfc, .smc or .zip)",
-      "help": "The game is built on your PC from it. About 2 GB must be free; the first build downloads about 270 MB of free tools.",
+      "help": "Setup verifies the ROM inside your ZIP even if the launcher doesn't recognize the archive. The first build needs 2 GB free and downloads about 270 MB of tools.",
       "formats": [{ "type": "file", "extensions": ["sfc", "smc", "zip"] }],
       "dumps": [
         { "name": "USA", "size": 1048576, "crc32": "4e8b2ecb" },
-        { "name": "Europe", "size": 1048576, "crc32": "1a06db31" }
+        { "name": "Europe", "size": 1048576, "crc32": "1a06db31" },
+        { "name": "USA", "size": 750428, "crc32": "9d6517b2" },
+        { "name": "Europe", "size": 754090, "crc32": "0238c440" }
       ]
     }
   ],
@@ -61,7 +63,7 @@
     },
     {
       "id": "overhaul", "group": "Picture", "label": "Visual overhaul",
-      "help": "New artwork (a garage around the shop, a background for the game's option screen), lighting (lamps, flames and explosions light what is around them, bikes have headlights and brake lights), soft shadows, and a sea that moves on the beach tracks. Off shows the game as it was. F6 switches while playing.",
+      "help": "New artwork (a garage around the shop, a background for the game's option screen), lighting (lamps, flames and explosions light what is around them, bikes have headlights and brake lights), soft shadows, and a sea that moves on the beach tracks. F6 toggles these effects while keeping your selected race view.",
       "choices": [
         { "label": "On", "set": { "overhaul": "1" } },
         { "label": "Off", "set": { "overhaul": "0" } }
@@ -79,7 +81,7 @@
     },
     {
       "id": "behind", "group": "Picture", "label": "Race view",
-      "help": "Experimental. From behind: the races are seen from behind your bike, the track in 3D. No lights and no night in this view.",
+      "help": "From behind shows the track in 3D. F9 switches views without changing Visual overhaul. Both cameras work with effects on or off.",
       "choices": [
         { "label": "From the side", "set": { "behind": "0" } },
         { "label": "From behind", "set": { "behind": "1" } }

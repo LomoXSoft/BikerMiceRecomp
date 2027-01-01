@@ -125,6 +125,7 @@ extern bool g_pal;
 typedef struct {
   int extra;            // additional columns rendered on each side (0 = original picture)
   bool skip_render;     // leave g_fb alone, for frames nobody sees; machine state is unaffected
+  bool defer_chase;     // while skipping, advance the camera for the interpolated picture
   bool interpolate;     // keep what ppu_interpolate() needs
   bool new_art;         // backgrounds of this project where the game has none
   bool lights;          // what shines in the game throws light on what is around it
