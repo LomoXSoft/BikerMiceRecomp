@@ -54,7 +54,7 @@ static void shown(int k, const Snes *m, const u32 (*fb)[MAX_W]) {
 int main(int argc, char **argv) {
   const char *rom_path = NULL, *cov = NULL, *shots = NULL, *script[2] = {"", ""}, *pcm = NULL, *wram = NULL;
   int frames = 600, every = 0, hash_every = 0;
-  int extra = 0;
+  int extra = 0, behind_from = 0;
   double tween = -1;
   bool interp = false, stats = false;
   for (int i = 1; i < argc; i++) {
@@ -76,6 +76,7 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--lights")) g_opt.lights = true;
     else if (!strcmp(argv[i], "--in-turn")) g_crew_in_turn = true; // the pictures of a party one after the other
     else if (!strcmp(argv[i], "--behind")) g_opt.chase = true;
+    else if (OPT("--behind-from")) behind_from = atoi(argv[++i]); // like pressing F9 during a race
     else if (!strcmp(argv[i], "--night")) g_opt.lights = g_opt.night = true;
     else if (OPT("--mute-song")) g_opt.mute_song[strtol(argv[++i], NULL, 16) & 255] = true;
     else if (OPT("--tween")) { tween = atof(argv[++i]); g_opt.interpolate = true; }
@@ -99,6 +100,7 @@ int main(int argc, char **argv) {
   FILE *au = pcm ? fopen(pcm, "wb") : NULL;
   char path[1024];
   for (int n = 0; n < frames; n++) {
+    if (behind_from && n + 1 == behind_from) g_opt.chase = true;
     u16 pad[PARTY_MAX];
     for (int p = 0; p < PARTY_MAX; p++) pad[p] = p && g_party && !(p < 2 && *script[p]) ? pad_at(script[0], n - 9 * p) : p < 2 ? pad_at(script[p], n) : 0;
     s_hashing = hash_every && n % hash_every == hash_every - 1;

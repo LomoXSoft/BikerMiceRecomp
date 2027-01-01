@@ -2,6 +2,112 @@
 
 Newest first. The version is in `VERSION`.
 
+## 0.3.0 - all 30 tracks from behind
+- Press F9 during a race to try the updated chase camera. All 30 tracks now have course-specific scenery,
+  with replay tests for both the USA and European releases.
+- The view from behind now builds the city from the full palette even during the fade from black. Buildings keep
+  their windows, and smoke from the side view no longer follows the camera.
+- In the same view, riders turn to show the side facing the camera, nearer bikes cover farther ones, and the
+  shadows follow the wheels through a skid.
+- On the first city course, guardrails now follow the kerbs around bends. Chain-link fences stay in one piece
+  beside buildings, and the boost arrows lie flat on the road.
+- In the same chase view, the two concrete jumps and three wooden ramps no longer leave a second image on
+  the street. Wooden fences follow the roadside, and the boarded-up buildings have four walls.
+- On the first island course, the chase camera follows the wooden ramps and clears the pier on landing.
+  The stakes now line the channel, and the palms, signs and carved posts stand on the shore.
+- The first island's grassy bank and the blue waterline below the cliffs now follow the bends in the shore
+  when seen from behind.
+- The Maze now has continuous sewer walls, animated lamps, pipes, pillars and three open arches in the chase
+  view. The camera keeps the bike in frame around tight corners. Bats fly over the trap rooms.
+- On Jumping Square, hay bales and pickets follow the road, banners stay between their posts, and the metal
+  ramps meet the raised platforms. The chase camera clears the jump behind the bike on landing.
+- On Moon Base, rails and girders follow the suspended track around each bend. The overhead machines in the US
+  game and the boards in the European game stand on the rails. The boost jump clears a glowing grate and fans.
+- On Broken Overpass the elevated road keeps its lane markings, kerbs, lamps and guardrails around the
+  bends. The concrete jump clears the landing, and the three wooden ramps leave the other lane open.
+- On Crab Hill Island the stakes follow both bends of the channel. Palms and totems stand on the headlands,
+  the shallows keep their pools and sandbars, and the chase camera clears the ramps on landing.
+- Flame Hall's lamps and pipes follow both sides of the road. Four arches span the passages, and the
+  ceiling follows the descent into the trap room and the climb back to the start.
+- Desert Storm now has a raised finish gate, continuous kerbs and metal ramps, staggered jumps, and
+  banners and hay bales along the track. Each striped roadside post has a round shaft, a visible top
+  and its own shadow. The camera clears the launch ramps on slow landings.
+- On Mercury Base, orange rails and girders follow the suspended road, and the gantries span it.
+  Five fans face the striped openings. The boost ramp clears a glowing grate, and the chase camera
+  follows the bike as the crane lifts it back onto the road.
+- On Corner Corner the guardrails wrap around the first bend and the wooden jumps alternate lanes.
+  The timber fences have shaded edges, the chain-link panels follow the kerbs and the boarded-up
+  buildings have four walls.
+- On Dr. Ino's Island the palms and totems stand on the headland, the ramps follow the three
+  small islands and the launch pier clears the landing. The village huts have four walls and
+  pitched roofs. The arrow boards and the rows of stakes follow the shoreline.
+- Sewer Trap now has a vaulted passage over the starting straight, continuous pipes, and lamps
+  between the pillars. Both currents run from barred drains to rows of spikes. The chase camera
+  follows the bike as the claw lifts it out of the trap.
+- Silent Circuit now has a fenced banked turn, solid striped posts, ridged dirt and raised terraces
+  in the chase view. The banners stand outside the kerbs and the two goal posts flank the climb
+  on the lane beside the start. The camera clears the jump behind the bike on landing.
+- On Venus Base, round green pipes pass through solid steel brackets along the raised road.
+  The pipes follow the slopes and join at the bends. Gantries span the track. Eight
+  fans face across the track, warning stripes mark the open edges and six floor fans lead to
+  the lift. The chase camera follows the bike through a fall and back up on the crane.
+- On Twin Road City, the guardrails follow the bends and the wooden fences have shaded edges.
+  The outer route has a half-width jump with a clear lane beside it. Boarded buildings enclose
+  their lots along both routes, and the dirt patches stay on the inner road.
+- Creek Island's two wooden bridges now stand on piles above the water. Palms and carved poles
+  follow the raised banks. The stakes mark the channel through the shallows, where three
+  staggered jumps leave room to ride alongside them. The checkered finish line spans the sandy lane.
+- On Black Walls, the ceiling and red pipes follow the climb and descent. Seven arches span the road.
+  Three barred drains feed the currents on the upper floor. The camera stays above the edge
+  when the bike falls and the claw lifts it back onto the road.
+- On Two & Five, the metal ramps follow the riding surface. Solid barriers line both sides of
+  the five flat decks, and striped posts and hay bales mark the bends.
+  The six spike plates have raised teeth, the timber stand has four walls
+  and the checkered finish line spans the lane.
+- On Jupiter Base, round green pipes run through steel brackets down the long descent and
+  around the hairpins. Eight gantries span the track. The lights on the lower straight
+  sit flush with the deck, and the finish stripe is visible across the upper straight.
+- On Snake City, both slopes join a raised road with kerbs, amber rails and street lamps.
+  The lower street passes between the bridge supports and under the girders.
+  The checkered stripe spans the starting straight.
+- On Big Rock Island, two timber bridges cross the water and the sand banks around the hairpin.
+  The twin rocks stay in the shallows behind the palms. The camera cuts into the uphill
+  side of the bank to keep the bike visible through the turn.
+  Wooden supports carry the climb to the summit and the three jumps on the return.
+  The finish line spans the whole starting straight.
+- Across the Drain has a brick ceiling that rises over the jumps, a stone arch, lamps and pipes.
+  Twelve channels run from barred drains to recessed spike walls. The recovery claw carries
+  the rider back to the road after a hit.
+- On Crown Circuit, the checkered stripe spans the starting straight and the two GOAL signs stand
+  on either side of the west jump. Solid rails line all three raised decks. The spikes stand
+  above their plates at the first bank, and striped posts and hay bales follow the bends.
+- On Saturn Base, orange pipes follow the raised track and stop at both jumps. Five gantries
+  stand over the road. Three fans face a striped drop where the camera follows the recovery
+  claw. The starting stripe spans the upper straight and the four boosts lead up the stepped climb.
+- On Sunset City, the elevated street crosses the home straight on steel piers and jumps
+  the next street. Amber rails follow the high bends. The climb and launch ramp have
+  raised kerbs, and boarded buildings enclose both brick corners.
+- On Whirlpools, the narrow landing pier stands on timber piles beside a separate ramp
+  out of the shallows. Palms and carved poles stand on the headlands, round stakes follow
+  the bends through the whirlpools, and the finish stripe crosses the sand.
+- In King's Labyrinth, four stone arches span the passages and the ceiling rises above
+  the two boosted jumps. Five currents flow from barred drains into open drops.
+  The recovery claw carries the bike back to the track, and the finish line spans the tunnel.
+- On Dragon's Valley, solid kerbs follow both heights of the raised road and the short slope between them.
+  Striped stakes, hay bales and banners line the bends. The spikes stand above their plates.
+  A checkered stripe spans the starting spur and two GOAL signs flank the climb to the finish.
+- On Mars Base, green pipes follow the raised roads, with six gantries over the track.
+  The high jump crosses the first straight and the lower jump clears a lit grate.
+  Three fans face a striped drop. The recovery claw stays visible there and below the shortcut.
+- All five opening courses have wider start and finish markings in the chase view. Square Town has raised
+  concrete edges on the jumps and shadows at the foot of buildings. Midsea Island has round timber stakes
+  and roadside signs that stay aligned with the track. Lamps in The Maze stand clear of the walls.
+  Jumping Square has round pickets and solid kerbs. On Moon Base, green pipes run through steel brackets
+  and the overhead machines fade with their supports.
+- The turn hand on all thirty courses now points relative to each player's chase camera,
+  including in split screen.
+- The Windows installer can verify tool downloads when launched from PowerShell 7.
+
 ## 0.2.0 - up to 6 players local
 - A championship for three to six players, experimental. "2 PLAYERS" on the title screen is "MULTIPLAYER" now and
   opens a list of 2 to 6 players. Two play the game as it always was. Three or more get what two have:

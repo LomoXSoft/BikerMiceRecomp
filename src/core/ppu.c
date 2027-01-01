@@ -254,7 +254,8 @@ static const u8 k_obj_size[8][2][2] = {
 static PER_VIEW u8 s_obj_prio[MAX_W];
 
 static PER_VIEW u8 s_shade[MAX_W]; // with the lights: where a shadow lies on this line
-static PER_VIEW u8 s_dull[MAX_W];  // and where the sprite in front is one that does not shine
+enum { DULL = 1, DRIFT = 2 };
+static PER_VIEW u8 s_effect[MAX_W]; // properties of the sprite in front
 
 static void draw_sprites(int line) {
   int first = g.oamadd & 0x8000 ? (g.oam_addr >> 2 & 0x7f) : 0;
@@ -274,7 +275,7 @@ static void draw_sprites(int line) {
     hit[n].x = x; hit[n].row = row; hit[n].idx = i; hit[n++].w = sz[0];
   }
   // Tiles are fetched starting from the last sprite in range; what does not fit is dropped.
-  static PER_VIEW struct { s16 x; u8 pix[8], pal, prio, shade, dull; } tiles[1024];
+  static PER_VIEW struct { s16 x; u8 pix[8], pal, prio, shade, effect; } tiles[1024];
   int nt = 0;
   for (int k = n - 1; k >= 0; k--) {
     const u8 *o = &g.oam[hit[k].idx * 4];
@@ -282,6 +283,7 @@ static void draw_sprites(int line) {
     if (attr & 0x80) row = row < w ? w - 1 - row : w + (w - 1 - (row - w));
     int cols = w >> 3, tile = o[2] | (attr & 1) << 8;
     bool shade = g_opt.lights && lights_shadow(tile, attr >> 1 & 7), dull = g_opt.lights && lights_dull(tile, attr >> 1 & 7);
+    const bool drift = g_opt.chase && chase_drifter(hit[k].idx, tile);
     int move = wide_sprite_drifts(hit[k].idx, tile) ? wide_drifter_x(hit[k].idx, hit[k].x) - hit[k].x : wide_sprite_shift(hit[k].x);
     for (int c = 0; c < cols; c++) {
       int sx = hit[k].x + c * 8;
@@ -295,7 +297,7 @@ static void draw_sprites(int line) {
       decode_tile(tiles[nt].pix, a, 4, attr & 0x40);
       tiles[nt].x = sx + move;
       tiles[nt].shade = shade;
-      tiles[nt].dull = dull;
+      tiles[nt].effect = (dull ? DULL : 0) | (drift ? DRIFT : 0);
       tiles[nt].pal = attr >> 1 & 7; tiles[nt++].prio = attr >> 4 & 3;
     }
   }
@@ -310,7 +312,7 @@ fetched:
       if (tiles[k].shade) { s_shade[i] = 1; continue; }
       s_line[i] = OPAQUE | (tiles[k].pal < 4 ? NOMATH : 0) | cg(128 + tiles[k].pal * 16 + tiles[k].pix[c]) | INDEX(128 + tiles[k].pal * 16 + tiles[k].pix[c]);
       s_obj_prio[i] = tiles[k].prio;
-      s_dull[i] = tiles[k].dull;
+      s_effect[i] = tiles[k].effect;
     }
 }
 static void merge_sprites(const u8 z[4]) {
@@ -368,7 +370,7 @@ static void render_line(int line) {
     return;
   }
 
-  if (g_opt.lights) memset(s_shade, 0, W), memset(s_dull, 0, W);
+  if (g_opt.lights) memset(s_shade, 0, W);
   int mode = g.bgmode & 7;
   bool hires = mode == 5 || mode == 6 || (g.setini & 8);
   const bool art = wide_backdrop();
@@ -421,8 +423,10 @@ static void render_line(int line) {
     out[i] = (u32)l[c & 31] << 16 | (u32)l[c >> 5 & 31] << 8 | l[c >> 10 & 31];
     if (tag) {
       int layer = s_main[i].layer == 0xff ? L_OBJ : s_main[i].layer;
-      const bool dull = layer == L_OBJ && s_dull[i];
-      if (layer == L_OBJ && s_main[i].z == zs[3]) layer = LIGHT_PANEL; // in front of everything: the game's counters and signs
+      const bool dull = layer == L_OBJ && (s_effect[i] & DULL);
+      // Smoke and bats follow the side view's scroll. They share the
+      // panel's priority but must not be copied over the chase view.
+      if (layer == L_OBJ && s_main[i].z == zs[3] && !(s_effect[i] & DRIFT)) layer = LIGHT_PANEL;
       tag[i] = black ? LIGHT_NONE : layer << 8 | s_main[i].index | (layer < L_OBJ && s_main[i].z > zs[2] ? LIGHT_FRONT : 0) | (s_shade[i] ? LIGHT_SHADE : 0) | (dull ? LIGHT_DULL : 0);
       g_light_under[line - 1][i] = !black && s_main[i].layer == L_BACK && (g.cgwsel & 2) && s_sub[i].layer != L_BACK ? s_sub[i].index : 0;
     }

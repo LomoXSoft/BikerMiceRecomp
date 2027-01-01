@@ -15,6 +15,9 @@ Run by prepare.bat (RecompLauncher) and install.bat (double-click). Arguments:
   --delete-build-files   delete build-tools afterwards
   --interactive          ask for whatever is missing
 #>
+# A batch file started from PowerShell 7 can pass its module path to Windows
+# PowerShell 5.1. Use this installer process's own modules for Get-FileHash.
+$env:PSModulePath = "$PSHOME\Modules"
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { }

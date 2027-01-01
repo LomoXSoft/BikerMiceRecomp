@@ -18,7 +18,7 @@ code derived from the ROM.
 
 Windows 10 or 11 (64-bit), about 2 GB of free space and your own dump (`.sfc`, `.smc`, or a `.zip` with one inside).
 
-- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.2.0-Windows-x64.zip` from the
+- **With [RecompLauncher](https://recomplauncher.com):** it uses `BikerMiceRecomp-v0.3.0-Windows-x64.zip` from the
   [releases](https://github.com/LomoXSoft/BikerMiceRecomp/releases), asks for your dump and builds the game. Picture and
   sound settings are on the game's page. Saves and settings stay in the launcher's data folder for the game.
 - **Without it:** unpack the same ZIP into a folder of your own and double-click `install.bat`. Then play
@@ -77,9 +77,10 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
   as it was
 - *Time of day* in the settings, with Visual overhaul on: *Night* dims the tracks, lights the city's street lamps
   and windows, and leaves the headlights to see by. The game has no night of its own; it is off unless you choose it.
-- *Race view* in the settings, experimental: *From behind* shows the races from behind your bike, the track in 3D,
-  built from the picture and the height map the game already has, under a sky for each kind of track. The race
-  itself is the same; the lights and the night are not in this view, and it has rough spots. Off unless you choose it
+- **From behind** (experimental) gives all 30 tracks a 3D chase camera. Press **F9** during a race or
+  choose *Picture → Race view → From behind* in the settings. The camera uses each track's artwork and
+  height map to place ramps, rails, bridges and buildings. The turn hand follows each player's view,
+  including in split screen. The original view is the default. Lighting and night only apply to that view.
 - *Multiplayer* on the title screen: two players as in the original, or, experimental, three to six on one screen. All
   choose their riders at once, each has a view of their own in the race and money, points and parts of their own in
   the shop. The lights, the night, smooth motion and the view from behind work in every view. Players 3 to 6 need a
@@ -183,10 +184,76 @@ To try it on one computer, start the program twice and join `127.0.0.1`.
 
 `ctest --test-dir build --output-on-failure -j 3`
 
+With both cartridge dumps available, CTest runs 72 tests. These include a chase camera replay for
+each of the 30 tracks in each region. The first five also check the width of the start line on both
+sides of the bike.
+
 - `lockstep_*` run the recompiled code and the interpreter side by side and compare the complete machine state:
   the attract mode, a single-player race and the menus.
 - `party_*` play six players from the title screen into a race: the recompiled code against the interpreter, and the
   view of another player against the first one's, which have to be the same race.
+- `chase_*` compare the first city race with the camera on from the start and switched on after the fade from black.
+  Once the camera settles, both runs must show the same pictures. They also check the guardrail on a straight
+  in the European race and around a bend in the US race. The US replay checks the landing and the turn hand.
+- `island_*` ride the first island in both regions. They check the camera switch, the sand beneath the bike,
+  the bends in both shorelines and the rows of wooden stakes. The US replay also checks the turn hand.
+- `maze_*` ride The Maze in practice mode in both regions. They check the camera switch, rider framing in the
+  first bend, pipes and arch clearance, and the floor traps. The US replay also checks the left turn signal.
+- `circuit_*` ride a lap of Jumping Square in both regions. They check the camera switch, the banner at the
+  first turn, the metal ramps, the left turn signal and the chequered jump after the boost strips.
+- `moon_*` ride a lap of Moon Base in both regions. They check the camera switch, the overhead machine or
+  board, the clear road beneath it, the width and continuity of both pipes, the turn signal and the boost arrows.
+- `overpass_*` ride Broken Overpass in both regions. They check the camera switch, lane markings, the turn
+  hand and guardrail on the high bend, the concrete jump and the open lane beside the wooden ramps.
+- `crab_*` ride a lap of Crab Hill Island in both regions. They check the camera switch, the shoreline,
+  the summit palms, the stakes on both banks, the turn hand and the sand beside a half-width jump.
+- `flame_*` ride a lap of Flame Hall in both regions. They check the camera switch, walls, four arches,
+  turn hand, boost arrows, descending ceiling, trap plates and climb back to the upper passage.
+- `storm_*` ride a lap of Desert Storm in both regions. They check the camera switch, goal posts and kerbs,
+  turn hand, regional banners, metal climbs, the tops and sides of roadside pickets and the chequered
+  ramp back to the start.
+- `mercury_*` ride Mercury Base in both regions. They check the gantries, crosswind fans, striped edges,
+  turn hand, rails and boost jump. A second run checks the crane lifting the bike after a fall.
+- `corner_*` ride a lap of Corner Corner in both regions. They check the camera switch, the continuous
+  guardrail at the first bend, the two half-width wooden jumps, the timber fence and the turn hand.
+- `ino_*` ride a lap of Dr. Ino's Island in both regions. They check the camera switch, clifftop palms,
+  wooden ramp, shoreline, turn hand and the village huts from two directions.
+- `trap_*` ride a lap of Sewer Trap in both regions. They check the camera switch, arch, pipes,
+  turn hand, currents and spike walls. The US run also checks the recovery claw.
+- `silent_*` ride Silent Circuit in both regions. They check the camera switch, start stripe, striped
+  posts, bank fence, turn hand, finish ramp and flags, ridged landing and terrace banners.
+- `venus_*` ride Venus Base in both regions. They check the camera switch, pipe ends and brackets, turn hand,
+  overhead gantry, side fans, striped edges and lift. A second run checks recovery after a fall.
+- `twin_*` ride both routes through Twin Road City in both regions. They check the camera switch, turn hand,
+  guardrail, half-width jump, landing, timber fences, boarded buildings and dirt patches.
+- `creek_*` ride Creek Island in both regions. They check the camera switch, finish line, turn hand, raised palms,
+  timber bridges, shoreline, stakes and three staggered jumps in the shallows.
+- `black_*` ride Black Walls in both regions. They check the camera switch, finish line, turn hand, pipes,
+  arches, currents, drain and the view down the return slope.
+- `two_five_*` ride Two & Five in both regions. They check the camera switch, finish line, turn hand,
+  striped posts, boost strips, metal ramps, ramp barriers, spike plates, landing and timber stand.
+- `jupiter_*` ride Jupiter Base in both regions. They check the camera switch, start stripe, green pipes,
+  bracket tops, gantries, turn hand, descent, lower hairpin, inset lights and return climb.
+- `snake_*` ride a lap of Snake City in both regions. They check the camera switch, finish stripe, turn hand,
+  ramp kerbs, amber rails, boarded buildings and the view both over and under the bridge.
+- `big_rock_*` ride a lap of Big Rock Island in both regions. They check the camera switch, finish stripe,
+  timber bridge, rocks in the shallows, bank cutaway, turn hand, posts, summit climb and jump supports.
+- `across_*` ride a lap of Across the Drain in both regions. They check the camera switch, finish stripe,
+  walls, pipes, turn hand, ramps, currents, grates, spikes, recovery claw and the arch on the return.
+- `crown_*` ride Crown Circuit in both regions. They check the camera switch, starting stripe, turn hand,
+  bank, spikes, deck rails, elevated boost, striped posts, goal signs and the banner at the last bend.
+- `saturn_*` ride Saturn Base in both regions. They check the camera switch, starting stripe, pipes,
+  gantries, turn hand, jump ramps, side fans, warning stripes, inset lights, stepped climb and recovery claw.
+- `sunset_*` ride a lap of Sunset City in both regions. They check the camera switch, starting stripe,
+  turn hand, uphill kerbs, high rails, launch ramp, brick corners and both crossings from below.
+- `whirlpools_*` ride a lap of Whirlpools in both regions. They check the camera switch, finish stripe,
+  turn hand, raised palms, jumps, landing pier, shallow ramp, timber stakes and whirlpools.
+- `labyrinth_*` ride a lap of King's Labyrinth in both regions. They check the camera switch, finish line,
+  turn hand, four arches, climb, boost ramps, high ceiling, currents, drain grates, trap plates and European signs.
+- `valley_*` ride a lap of Dragon's Valley in both regions. They check the camera switch, starting stripe,
+  turn hand, striped stakes, split boost, spikes, banners, high boost, kerbs, metal climb and GOAL signs.
+- `mars_*` ride a lap of Mars Base and miss the shortcut in both regions. They check the camera switch,
+  green pipes, gantries, start stripe, turn hand, inset lights, jumps, boosts, fans, open drops and recovery claw.
 - `views_*` compare the pictures of that race, at night and from behind, made at the same time on several threads and
   one after the other.
 - `netplay_*` play a two-player race between two processes over a simulated line (10 % loss, 15-22 ms each way) and
@@ -202,10 +269,11 @@ script has also raced the championship on Hard, all 30 tracks in the game's orde
 Normal to their ending. It got extra points and prize money where it was too slow to qualify. It also raced in battle
 mode and bought parts in the shop. The interpreter came to the same result in every one of these races. Vibration
 was felt on a real controller, and two players were tried with a keyboard and a controller. The lighting and the
-sea of 0.1.0 were checked in pictures taken from played races, and played by hand only in part. The view from
-behind of 0.1.1 is experimental: it was checked in pictures of all 27 tracks of the European game, with two
-players on one track only, and hardly played by hand. The championship for three to six of 0.2.0 is experimental
-too: scripts played it with three, five and six players over a few races in both regions, and it was tried by hand.
+sea of 0.1.0 were checked in pictures taken from played races, and played by hand only in part.
+
+The chase camera remains experimental. Scripted replays cover all 30 courses in both regions, but they
+sample specific routes and camera angles. The championship for three to six players is also experimental.
+Scripts played it with three, five and six players over a few races in both regions, and it was tried by hand.
 The end of a round, nobody going through and the ending were reached by changing the game's memory. A whole
 championship with that many people was not played. Not tested so far: online play over the internet, macOS, and the
 views of a party on Linux.
