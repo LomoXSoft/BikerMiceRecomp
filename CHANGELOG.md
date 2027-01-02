@@ -2,6 +2,10 @@
 
 Newest first. The version is in `VERSION`.
 
+## 0.3.3 - automatic repair of missing build tools
+- Windows setup now checks for missing or empty build tools before starting CMake. If the
+  compiler is missing, setup reinstalls it without downloading the other tools again.
+
 ## 0.3.2 - dynamic third-person camera
 - Choose **Isometric (Classic)** or **3rd Person** under **Picture → Camera View**. The game
   shows the four camera sliders only in 3rd Person and remembers their values when you switch.

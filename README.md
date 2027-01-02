@@ -31,6 +31,11 @@ The first build downloads about 270 MB of free build tools (llvm-mingw, CMake, N
 sources into the game's folder, each checked against a fixed SHA-256. Nothing is installed in Windows and no admin
 rights are needed. If it fails, the reason is in `install.log`. **Never attach ROMs or built games to an issue.**
 
+If an older installer stops at 72% and CMake says `x86_64-w64-mingw32-clang.exe` is missing,
+close setup and rename `build-tools\compiler` to `build-tools\compiler.old` in the installation
+folder. Run Easy Setup or `install.bat` again to download a fresh compiler. If it disappears
+again, check your security software's protection history and include the new `install.log` in your report.
+
 ## Building
 
 Requires CMake 3.16+, Python 3, SDL2 and GCC or Clang (on Windows: MSYS2/MinGW).

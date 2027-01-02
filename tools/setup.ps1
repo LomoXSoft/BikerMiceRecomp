@@ -25,20 +25,25 @@ try { [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false } catch { 
 
 $DOWNLOADS = [ordered]@{
   compiler = @{ name = 'llvm-mingw 20261215'; size = 190743735; strip = 1
+    required = 'bin\x86_64-w64-mingw32-clang.exe', 'bin\x86_64-w64-mingw32-windres.exe', 'bin\ld.lld.exe'
     url = 'https://github.com/mstorsjo/llvm-mingw/releases/download/20261215/llvm-mingw-20261215-ucrt-x86_64.zip'
     sha = '3a8a99a53ba23f48e8f9c41214e3170a97aeb1b0b7d9dd2eb4e2c514669a2797'
     skip = '*/aarch64-w64-mingw32', '*/arm64ec-w64-mingw32', '*/armv7-w64-mingw32', '*/i686-w64-mingw32', '*/python', '*/share' }
   cmake = @{ name = 'CMake 4.4.5'; size = 54434112; strip = 1
+    required = 'bin\cmake.exe'
     url = 'https://github.com/Kitware/CMake/releases/download/v4.4.5/cmake-4.4.5-windows-x86_64.zip'
     sha = '326c826486d46a23cf9d5a1c9ee3a567d427bdd02c4a34071937a2a675cff004'
     skip = '*/doc', '*/man' }
   ninja = @{ name = 'Ninja 1.13.2'; size = 291570; strip = 0
+    required = 'ninja.exe'
     url = 'https://github.com/ninja-build/ninja/releases/download/v1.13.2/ninja-win.zip'
     sha = '07fc8261b42b20e71d1720b39068c2e14ffcee6396b76fb7a795fb460b78dc65' }
   python = @{ name = 'Python 3.12.10'; size = 11133606; strip = 0
+    required = 'python.exe'
     url = 'https://www.python.org/ftp/python/3.12.10/python-3.12.10-embed-amd64.zip'
     sha = '4acbed6dd1c744b0376e3b1cf57ce906f9dc9e95e68824584c8099a63025a3c3' }
   sdl = @{ name = 'SDL2 2.32.10'; size = 14260563; strip = 1
+    required = 'x86_64-w64-mingw32\bin\SDL2.dll', 'x86_64-w64-mingw32\lib\cmake\SDL2\sdl2-config.cmake'
     url = 'https://github.com/libsdl-org/SDL/releases/download/release-2.32.10/SDL2-devel-2.32.10-mingw.zip'
     sha = 'f15cff5fca62ec9381a016ef1d42a95c638cd72d2f226ba5781c76fe43dbd1ac' }
 }
@@ -108,11 +113,28 @@ function Read-Rom([string]$path) {
   throw 'This is not a supported dump of Biker Mice from Mars (SNES, USA or Europe).'
 }
 
+# The stamp identifies the downloaded archive. A later cleanup can leave the
+# stamp in place while removing an executable that CMake needs.
+function Get-MissingToolFile([string]$key) {
+  foreach ($file in $DOWNLOADS[$key].required) {
+    $path = Join-Path $tools "$key\$file"
+    if (![IO.File]::Exists($path) -or (Get-Item -LiteralPath $path -Force).Length -eq 0) { return $path }
+  }
+}
+
+function Test-ToolCache([string]$key) {
+  $stamp = Join-Path $tools "$key\.sha256"
+  if (![IO.File]::Exists($stamp) -or [IO.File]::ReadAllText($stamp) -ne $DOWNLOADS[$key].sha) { return $false }
+  $missingFile = Get-MissingToolFile $key
+  if (!$missingFile) { return $true }
+  Say "Missing or empty file: $missingFile. Reinstalling $($DOWNLOADS[$key].name)."
+  return $false
+}
+
 function Get-Tool([string]$key, [double]$from, [double]$to) {
   $d = $DOWNLOADS[$key]
   $dest = Join-Path $tools $key
   $stamp = Join-Path $dest '.sha256'
-  if ((Test-Path -LiteralPath $stamp) -and [IO.File]::ReadAllText($stamp) -eq $d.sha) { return }
   if (Test-Path -LiteralPath $dest) { Remove-Item -LiteralPath $dest -Recurse -Force }
   New-Item -ItemType Directory -Force -Path $dest | Out-Null
   $zip = Join-Path $tools "$key.zip"
@@ -152,6 +174,10 @@ function Get-Tool([string]$key, [double]$from, [double]$to) {
   if ($d.strip) { $tarArgs += "--strip-components=$($d.strip)" }
   foreach ($x in @($d.skip | Where-Object { $_ })) { $tarArgs += "--exclude=$x" }
   Invoke-Tool (Join-Path $env:SystemRoot 'System32\tar.exe') $tarArgs $dest
+  $missingFile = Get-MissingToolFile $key
+  if ($missingFile) {
+    throw "Missing or empty file after unpacking $($d.name): $missingFile. Check folder permissions and security software protection history, then retry setup."
+  }
   [IO.File]::WriteAllText($stamp, $d.sha)
   Remove-Item -LiteralPath $zip -Force
 }
@@ -211,7 +237,7 @@ try {
   $buildLabel = "Building v$version for $regionName"
 
   # ---- tools
-  $missing = @($DOWNLOADS.Keys | Where-Object { -not (Test-Path -LiteralPath (Join-Path $tools "$_\.sha256")) })
+  $missing = @($DOWNLOADS.Keys | Where-Object { -not (Test-ToolCache $_) })
   $needed = if ($missing.Count) { 2GB } else { 300MB }
   $free = try { (New-Object IO.DriveInfo ([IO.Path]::GetPathRoot($dir))).AvailableFreeSpace } catch { $needed }
   if ($free -lt $needed) { throw ('Not enough disk space: {0} MB are free, {1} MB are needed.' -f [int]($free / 1MB), [int]($needed / 1MB)) }
@@ -220,7 +246,7 @@ try {
   $at = 0.0
   foreach ($key in $DOWNLOADS.Keys) {
     $next = $at + 0.7 * $DOWNLOADS[$key].size / $total
-    Get-Tool $key $at $next
+    if ($key -in $missing) { Get-Tool $key $at $next }
     $at = $next
   }
 
