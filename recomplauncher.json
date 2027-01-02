@@ -39,7 +39,7 @@
   "config": [
     { "id": "main", "format": "ini", "file": [{ "path": "{data}/bikermice.ini" }] }
   ],
-  "groups": [{ "id": "Picture" }, { "id": "Sound" }, { "id": "Game" }],
+  "groups": [{ "id": "Picture" }, { "id": "3rd Person", "advanced": true }, { "id": "Sound" }, { "id": "Game" }],
   "settings": [
     {
       "id": "fullscreen", "group": "Picture", "label": "Display",
@@ -80,11 +80,11 @@
       "defaults": { "night": "0" }
     },
     {
-      "id": "behind", "group": "Picture", "label": "Race view",
-      "help": "From behind shows the track in 3D. F9 switches views without changing Visual overhaul. Both cameras work with effects on or off.",
+      "id": "behind", "group": "Picture", "label": "Camera View",
+      "help": "F9 switches cameras without changing Visual overhaul. Choose 3rd Person and Show Advanced Options to adjust motion and framing.",
       "choices": [
-        { "label": "From the side", "set": { "behind": "0" } },
-        { "label": "From behind", "set": { "behind": "1" } }
+        { "label": "Isometric (Classic)", "set": { "behind": "0" } },
+        { "label": "3rd Person", "set": { "behind": "1" } }
       ],
       "defaults": { "behind": "0" }
     },
@@ -125,6 +125,34 @@
         { "label": "Off", "set": { "vsync": "0" } }
       ],
       "defaults": { "vsync": "1" }
+    },
+    {
+      "id": "camera_motion", "group": "3rd Person", "label": "Chase motion",
+      "when": { "behind": "1" },
+      "help": "The view widens at speed, banks into turns and softens landings. Set to 0 for a steady camera.",
+      "slider": { "key": "camera_motion", "min": 0, "max": 100, "step": 5, "format": "%.0f" },
+      "defaults": { "camera_motion": "65" }
+    },
+    {
+      "id": "camera_height", "group": "3rd Person", "label": "Camera height",
+      "when": { "behind": "1" },
+      "help": "Height above the rider. 100 is the original height.",
+      "slider": { "key": "camera_height", "min": 90, "max": 110, "step": 1, "format": "%.0f" },
+      "defaults": { "camera_height": "100" }
+    },
+    {
+      "id": "camera_distance", "group": "3rd Person", "label": "Camera distance",
+      "when": { "behind": "1" },
+      "help": "Distance behind the bike. 100 is the original distance.",
+      "slider": { "key": "camera_distance", "min": 90, "max": 110, "step": 1, "format": "%.0f" },
+      "defaults": { "camera_distance": "100" }
+    },
+    {
+      "id": "camera_fov", "group": "3rd Person", "label": "Field of view",
+      "when": { "behind": "1" },
+      "help": "Higher values show more of the track. 100 is the original view.",
+      "slider": { "key": "camera_fov", "min": 90, "max": 110, "step": 1, "format": "%.0f" },
+      "defaults": { "camera_fov": "100" }
     },
     {
       "id": "volume", "group": "Sound", "label": "Volume",

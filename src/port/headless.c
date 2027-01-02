@@ -54,6 +54,7 @@ static void shown(int k, const Snes *m, const u32 (*fb)[MAX_W]) {
 int main(int argc, char **argv) {
   const char *rom_path = NULL, *cov = NULL, *shots = NULL, *script[2] = {"", ""}, *pcm = NULL, *wram = NULL;
   int frames = 600, every = 0, hash_every = 0;
+  int burst_first = 0, burst_last = 0;
   int extra = 0, behind_from = 0;
   double tween = -1;
   bool interp = false, stats = false;
@@ -65,6 +66,12 @@ int main(int argc, char **argv) {
     else if (OPT("--input2")) script[1] = argv[++i];
     else if (OPT("--shots")) shots = argv[++i];
     else if (OPT("--every")) every = atoi(argv[++i]);
+    else if (OPT("--burst")) { // extra consecutive shots around a turn or impact
+      if (sscanf(argv[++i], "%d,%d", &burst_first, &burst_last) != 2 || burst_first < 1 || burst_last < burst_first) {
+        fprintf(stderr, "expected --burst first,last frame numbers\n");
+        return 2;
+      }
+    }
     else if (OPT("--hash")) hash_every = atoi(argv[++i]);
     else if (OPT("--pcm")) pcm = argv[++i];
     else if (OPT("--wram")) wram = argv[++i];
@@ -76,6 +83,19 @@ int main(int argc, char **argv) {
     else if (!strcmp(argv[i], "--lights")) g_opt.lights = true;
     else if (!strcmp(argv[i], "--in-turn")) g_crew_in_turn = true; // serial views and rendering for comparison
     else if (!strcmp(argv[i], "--behind")) g_opt.chase = true;
+    else if (OPT("--camera")) {
+      int motion, height, distance, fov;
+      if (sscanf(argv[++i], "%d,%d,%d,%d", &motion, &height, &distance, &fov) != 4 ||
+          motion < 0 || motion > 100 || height < 90 || height > 110 ||
+          distance < 90 || distance > 110 || fov < 90 || fov > 110) {
+        fprintf(stderr, "expected --camera motion,height,distance,fov in percent\n");
+        return 2;
+      }
+      g_opt.camera_motion = motion;
+      g_opt.camera_height = height - 100;
+      g_opt.camera_distance = distance - 100;
+      g_opt.camera_fov = fov - 100;
+    }
     else if (OPT("--behind-from")) behind_from = atoi(argv[++i]); // like pressing F9 during a race
     else if (!strcmp(argv[i], "--night")) g_opt.lights = g_opt.night = true;
     else if (OPT("--mute-song")) g_opt.mute_song[strtol(argv[++i], NULL, 16) & 255] = true;
@@ -105,7 +125,10 @@ int main(int argc, char **argv) {
     for (int p = 0; p < PARTY_MAX; p++) pad[p] = p && g_party && !(p < 2 && *script[p]) ? pad_at(script[0], n - 9 * p) : p < 2 ? pad_at(script[p], n) : 0;
     s_hashing = hash_every && n % hash_every == hash_every - 1;
     s_path = NULL;
-    if (shots && every && n % every == every - 1) { snprintf(path, sizeof path, "%s_%05d.ppm", shots, n + 1); s_path = path; }
+    if (shots && ((every && n % every == every - 1) || (n + 1 >= burst_first && n + 1 <= burst_last))) {
+      snprintf(path, sizeof path, "%s_%05d.ppm", shots, n + 1);
+      s_path = path;
+    }
     s_tween = tween;
     party_frame(pad, shown);
     #define FIRST() if (s_picture == 0 || party_pictures() == 1) shown(s_picture, &g, (const u32 (*)[MAX_W])g_fb)

@@ -661,7 +661,7 @@ static void refresh_picture(void) {
 }
 
 static void notify_picture(void) {
-  notify("%s  /  Visual overhaul %s", s_cfg.behind ? "From behind" : "From the side",
+  notify("%s  /  Visual overhaul %s", s_cfg.behind ? "3rd Person" : "Isometric (Classic)",
          !s_cfg.overhaul ? "off" : s_cfg.night ? "on (night)" : "on");
 }
 
@@ -690,8 +690,12 @@ static void apply(MenuId id) {
       g_opt.night = s_cfg.overhaul && s_cfg.night;
       refresh_picture();
       break;
-    case M_BEHIND:
+    case M_BEHIND: case M_CAMERA_MOTION: case M_CAMERA_HEIGHT: case M_CAMERA_DISTANCE: case M_CAMERA_FOV:
       g_opt.chase = s_cfg.behind;
+      g_opt.camera_motion = s_cfg.camera_motion;
+      g_opt.camera_height = s_cfg.camera_height - 100;
+      g_opt.camera_distance = s_cfg.camera_distance - 100;
+      g_opt.camera_fov = s_cfg.camera_fov - 100;
       refresh_picture();
       break;
     case M_VOLUME: play_riff(RIFF_PICK, s_cfg.volume); break; // to hear how loud it is

@@ -131,6 +131,8 @@ typedef struct {
   bool lights;          // what shines in the game throws light on what is around it
   bool night;           // with the lights: the races are held at night
   bool chase;           // the races are seen from behind the bike
+  int camera_motion;    // 0..100, affects only the chase view
+  int camera_height, camera_distance, camera_fov; // percent offsets from the original lens
   bool no_sprite_limit; // lift the 32 sprites / 34 tiles per line limits
   bool mute_song[256];  // songs left out of the sound output because the host plays a replacement
 } SnesOptions;

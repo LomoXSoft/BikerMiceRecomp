@@ -16,6 +16,7 @@ typedef struct {
   bool net_upnp;        // a hosted game asks the router to open its port
   bool night;           // with the overhaul: the races are held at night
   bool behind;          // the races are seen from behind the bike
+  int camera_motion, camera_height, camera_distance, camera_fov;
   bool overhaul;        // artwork, lights, shadows and water in either race view
   int smooth;           // LOOK_* in looks.h; the name is from when it was a switch
   int player1_device, player2_device; // DEVICE_*: what each player plays with

@@ -2,6 +2,20 @@
 
 Newest first. The version is in `VERSION`.
 
+## 0.3.2 - dynamic third-person camera
+- Choose **Isometric (Classic)** or **3rd Person** under **Picture → Camera View**. The game
+  shows the four camera sliders only in 3rd Person and remembers their values when you switch.
+- The chase camera and headlights now point straight down the starting grid. During hard turns,
+  the rider keeps the same drawing between game ticks, including on high-refresh displays.
+- The camera stays behind the bike when a crash sends it backwards. Passing a wall or rail
+  no longer makes the rider briefly switch poses and jump sideways.
+- The chase camera widens the view as the bike speeds up, banks gently into turns and softens
+  landings. Each rider in split screen has independent camera movement. The race panel and
+  direction hand stay level.
+- Adjust chase motion, camera height, distance and field of view in the Picture menu or under
+  Show Advanced Options in RecompLauncher. Set motion to 0% and leave the other three at 100%
+  for the previous framing.
+
 ## 0.3.1 - night racing in the chase camera
 - The visual overhaul now works in the chase camera. Headlights turn with each bike, brake lights
   reflect on the road, and shadows soften as riders jump. Torches, lamps and explosions cast a glow.

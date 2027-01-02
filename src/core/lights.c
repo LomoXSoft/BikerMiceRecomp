@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "lights.h"
+#include "chase.h"
 #include "crew.h"
 #include "widescreen.h"
 
@@ -493,7 +494,7 @@ void lights_end_frame(void) {
     // The way the machine looks, which is where its lamps shine. It is not always the way it
     // travels: in a turn it looks further round, and after a hit it spins. Its lamps sit where
     // its drawing has them, and that is one of sixteen.
-    int facing = word(body + FACING) & 0xff;
+    int facing = g_opt.chase ? chase_facing(k) : word(body + FACING) & 0xff;
     b->drawing = facing * DRAWINGS / 256;
     b->pose = (u16)word(body + POSE);
     b->mirrored = body[POSE + 2] & MIRRORED;

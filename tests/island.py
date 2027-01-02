@@ -10,6 +10,18 @@ from practice import practice
 def check_island(tmp, pal):
     check_start(tmp / ('island_03300.ppm' if pal else 'island_03200.ppm'))
 
+    if pal:
+        # On impact the bike rolls backwards without turning. The rocky
+        # shoreline above the rider should stay in view across the bounce.
+        before, after = [picture(tmp / f'island_{f:05d}.ppm') for f in (4466, 4468)]
+        change = 0
+        for y in range(99, 150):
+            start = (400 * y + 80) * 3
+            end = (400 * y + 295) * 3
+            change += sum(abs(a - b) for a, b in zip(before[start:end], after[start:end]))
+        if change > 25 * 215 * 51 * 3:
+            sys.exit('camera turned around during the island rebound')
+
     # Just before the first rise, the patch beside the rear wheel is sand.
     # Cutting through the clifftop to see the rider used to expose timber.
     pixels = picture(tmp / 'island_03850.ppm')

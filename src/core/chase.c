@@ -59,7 +59,8 @@ static const struct Circuit *s_circuit;
 static const struct Sewer *s_sewer;
 enum { BASE_FLOOR = -64, VENUS_LOW = 64, VENUS_LEFT = 192, VENUS_RIGHT = 320 };
 enum { RIDERS = 6, BODY = 0x700, RECORD = 0x50, POSE = 0x00, AT = 0x08, HEIGHT = 0x14, ACT = 0x24, FACING = 0x26, LIFT = 0x4e };
-enum { AHEAD = 8, SUNK = 3, MIRRORED = 0x40, JUMP = 48, FLOATS = 3 };
+enum { BIKE = 0x1780, SPEED = 0x10, GROUND = 1, AIR = 2, SUNK = 3 };
+enum { AHEAD = 8, MIRRORED = 0x40, JUMP = 48, FLOATS = 3 };
 #define TURN 6.2831853f
 
 static int ram16(u32 a) { return g.wram[a] | g.wram[a + 1] << 8; }
@@ -5702,7 +5703,7 @@ static inline bool elsewhere(float u, float v, float h) {
   return seen && fabsf((seen - 1) * 2 - h) > OTHER;
 }
 
-typedef struct { bool on, there; float x, y, z; int facing; u16 pose; bool mirrored; } Rider; // on: to be drawn; there: in the race
+typedef struct { bool on, there; float x, y, z; int facing, speed, action; u16 pose; bool mirrored; } Rider; // on: to be drawn; there: in the race
 // The game works on the next picture while the PPU draws this one, so the riders are read
 // when it has finished: where they will be, where they are in this picture, and before it.
 static PER_VIEW Rider s_next[RIDERS], s_now[RIDERS], s_before[RIDERS];
@@ -5847,18 +5848,32 @@ static bool has_recovery(void) {
   return course == MERCURY_BASE || course == VENUS_BASE || course == SATURN_BASE || course == MARS_BASE || sewer_recovery(course);
 }
 
+static int bike_speed(int k) { return word(g.wram + BIKE + k * RECORD + SPEED); }
+
+int chase_facing(int k) {
+  const u8 *body = g.wram + BODY + k * RECORD;
+  const int facing = body[FACING];
+  // On the grid the game stores the start of the direction sector
+  // (0, 64, 128 or 192). The first throttle input centres it, even
+  // before the wheels move. Aim the camera and lamps there from the start.
+  if (!(facing & 63) && word(body + ACT) == GROUND && !bike_speed(k)) return facing + AHEAD;
+  return facing;
+}
+
 void chase_end_frame(void) {
   for (int k = 0; k < RIDERS; k++) {
     const u8 *body = g.wram + BODY + k * RECORD;
     Rider *r = &s_next[k];
     int act = word(body + ACT);
+    r->action = act;
+    r->speed = bike_speed(k);
     r->on = act != 0 && (act != SUNK || has_recovery());
     r->there = act != 0; // the camera follows the crane even when the game draws the rider in the foreground
     r->x = place(body + AT);
     r->y = place(body + AT + 4);
     r->pose = (u16)word(body + POSE);
     r->z = (float)word(body + HEIGHT) + (r->pose >= k_machine[FLOATS] && r->pose < k_machine[FLOATS + 1] ? (float)word(body + LIFT) : 0);
-    r->facing = word(body + FACING) & 0xff;
+    r->facing = chase_facing(k);
     r->mirrored = body[POSE + 2] & MIRRORED;
     if (act == SUNK && (ram16(COURSE) == VENUS_BASE || ram16(COURSE) == SATURN_BASE || ram16(COURSE) == MARS_BASE ||
                         ram16(COURSE) == BLACK_WALLS || ram16(COURSE) == ACROSS_THE_DRAIN ||
@@ -5885,7 +5900,14 @@ void chase_end_frame(void) {
 // It stands behind the rider of its player and looks the way the machine does. Not at once:
 // it turns after it, and when the machine spins or slides the camera keeps looking where it
 // goes.
-typedef struct { bool set; float x, y, h, a; } Eye;
+typedef struct {
+  bool set;
+  float x, y, h, a;
+  float widen, bank, sprung, velocity;
+  float aside_x, aside_y, turn, rail, rail_sample;
+  u64 clearance_frame;
+  int way, candidate; // relative rider directions in sixteenths of a turn
+} Eye;
 static PER_VIEW Eye s_eye[2], s_eye_before[2];
 static const float k_follow = 0.22f, k_rise = 0.18f, k_astray = 1.2f, k_above = 8;
 
@@ -5905,24 +5927,54 @@ static void follow(int p) {
   if (!r->there) return;
   float to = (float)(r->facing - AHEAD) * (TURN / 256), dx = r->x - was->x, dy = r->y - was->y, pace = hypotf(dx, dy);
   if (!e->set || !was->there || pace >= JUMP) { // set down somewhere else
-    *e = (Eye){true, r->x, r->y, r->z, to};
+    *e = (Eye){.set = true, .x = r->x, .y = r->y, .h = r->z, .a = to, .sprung = r->z};
     s_eye_before[p] = *e;
     return;
   }
-  // The claw can pull the bike backwards. On Venus the bike also
-  // rebounds off the end of the pit just before the crane arrives.
+  // A rebound reverses travel, not the direction of the bike. Contact
+  // can push the rider back one tick before the signed speed catches up.
+  // Keep following genuine slides and spins, but never turn after the claw.
+  const bool riding = r->action == GROUND || r->action == AIR;
   const int course = ram16(COURSE);
-  const bool recovering = (sewer_recovery(course) || course == VENUS_BASE || course == SATURN_BASE || course == MARS_BASE) &&
-                          ram16(BODY + own(p) * RECORD + ACT) == SUNK;
-  if (pace > 1.5f && fabsf(around(to - atan2f(dy, dx))) > k_astray &&
-      !recovering && !(course == VENUS_BASE && r->z < VENUS_LOW)) to = atan2f(dy, dx);
+  if (pace > 1.5f && r->speed >= 0 && r->action != SUNK && ram16(BODY + own(p) * RECORD + ACT) != SUNK &&
+      !(course == VENUS_BASE && r->z < VENUS_LOW)) {
+    const float travel = atan2f(dy, dx), slip = fabsf(around(to - travel));
+    if (slip > k_astray && (!riding || slip < TURN / 4)) to = travel;
+  }
   e->x = r->x, e->y = r->y;
   e->h += (r->z - e->h) * k_rise;
   if (e->h > r->z + k_above) e->h = r->z + k_above; // down a drop no slower than that: the wheels stay in the picture
-  e->a = around(e->a + around(to - e->a) * k_follow);
+  // Cap the catch-up step if an impact abruptly changes the heading.
+  const float yaw = fmaxf(-TURN / 36, fminf(TURN / 36, around(to - e->a) * k_follow));
+  e->a = around(e->a + yaw);
+
+  // Integrate once per game tick. Interpolated frames only sample this pair
+  // of eyes, so refresh rate and the number of views don't change the ride.
+  const float speed = riding ? fmaxf(0, r->speed) : 0;
+  const float cruise = fminf(1, speed / 3000);
+  const float boost = fminf(1, fmaxf(0, (speed - 3200) / 1100));
+  const float target = 0.095f * cruise * cruise + 0.10f * boost;
+  e->widen += (target - e->widen) * (target > e->widen ? 0.16f : 0.07f);
+  // Ignore spins, collisions and the crane pulling the rider backwards.
+  const float steer = fabsf(yaw) > 0.16f ? 0 : fminf(1, fmaxf(-1, yaw * 17));
+  e->bank += (steer * cruise - e->bank) * 0.13f;
+  // Damped vertical travel absorbs the bounce on touchdown. Bound the
+  // lag on steep drops and discard momentum on recovery.
+  e->velocity = 0.58f * e->velocity + 0.105f * (r->z - e->sprung);
+  e->sprung += e->velocity;
+  if (!riding || e->sprung > r->z + k_above || e->sprung < r->z - 18) {
+    e->sprung = riding ? fmaxf(r->z - 18, fminf(r->z + k_above, e->sprung)) : e->h;
+    e->velocity = 0;
+  }
 }
 
 void chase_begin_frame(void) {
+  static PER_VIEW u64 last;
+  if (g.frame != last + 1) { // switched camera, rewound or loaded another save
+    memset(s_eye, 0, sizeof s_eye);
+    memset(s_next, 0, sizeof s_next);
+  }
+  last = g.frame;
   memcpy(s_before, s_now, sizeof s_now);
   memcpy(s_now, s_next, sizeof s_now);
   for (int p = 0; p < 2; p++) follow(p);
@@ -5990,8 +6042,10 @@ bool chase_drifter(int slot, int tile) {
 
 static PER_VIEW u32 (*p_view)[MAX_H][MAX_W];
 #define s_view (*p_view)
-static PER_VIEW float (*p_depth)[MAX_H][MAX_W];
-#define s_depth (*p_depth)
+// Once all surfaces and lights have been drawn the depth buffer is free
+// to hold the banked view, without allocating an extra frame per rider.
+static PER_VIEW union { float z[MAX_H][MAX_W]; u32 rolled[MAX_H][MAX_W]; } *p_depth;
+#define s_depth (p_depth->z)
 static PER_VIEW u16 (*p_surface)[MAX_H][MAX_W];
 #define s_surface (*p_surface)
 static PER_VIEW u32 s_rgb[256];
@@ -6779,7 +6833,7 @@ static void hands(const View *v, const Rider *rider, const int *tall) {
 // The turn signal is a panel sprite, separate from the hands naming the
 // riders. Its tile is also used for REVERSE. Only the glove uses shades
 // 1 to 7, and its fingertip is at the upper or lower left before flipping.
-static void turn_signal(const View *v, int p) {
+static void turn_signal(const View *v, int p, u32 picture[][MAX_W]) {
   const u8 *o = g.oam + 8 * p;
   if (o[2] != HAND_TILE + 4 * p || (o[3] & 0x3f) != 0x3c || o[1] < v->top || o[1] + 32 > v->bottom) return;
   u8 icon[32][32];
@@ -6811,7 +6865,7 @@ static void turn_signal(const View *v, int p) {
         g_light_tag[j][i] = LIGHT_NONE;
       const float u = (x + 0.5f) * (side > 0 ? -1 : 1), w = y + 0.5f;
       const int sx = (int)floorf(16 + cs * u + sn * w), sy = (int)floorf(16 - sn * u + cs * w);
-      if ((unsigned)sx < 32 && (unsigned)sy < 32 && icon[sy][sx]) s_view[j][i] = s_rgb[icon[sy][sx]];
+      if ((unsigned)sx < 32 && (unsigned)sy < 32 && icon[sy][sx]) picture[j][i] = s_rgb[icon[sy][sx]];
     }
 }
 
@@ -6920,8 +6974,6 @@ enum { CLEAR_OF_WALL = 36, CLEAR_AT_LEAST = 18, CLEAR_LAST = 6, CAMERA_REACH = 6
 static const float k_closest = 0.55f; // of the way it keeps
 static const float k_slide = 0.2f, k_hurry = 0.5f, k_round = TURN / 24;
 enum { ROUND_MOST = 9 };
-static PER_VIEW float s_aside[2][2], s_turn[2]; // how far the camera has stepped aside of its place behind the rider, and how far round it has gone
-static PER_VIEW u64 s_aside_at[2]; // the frame it was last asked for
 // Where the camera may be: over the ground, but not in the spikes of a fortress wall, which
 // the map has as ground of a kind of its own although they are in the wall.
 static bool room(int px, int py) {
@@ -7691,24 +7743,77 @@ static void draw_ground(const void *context, int first, int end) {
   }
 }
 
+// Roll the world around the optical centre. Nearest-neighbour sampling
+// keeps the palette intact. Fit the inverse rectangle inside this player's
+// viewport so no edge ever reads sky or road from the other half.
+typedef struct { float cosine, sine, scale; } Roll;
+
+static Roll roll_for(float angle, int width, int height) {
+  if (fabsf(angle) * width < 1) return (Roll){1, 0, 1};
+  float c = cosf(angle), s = sinf(angle);
+  float scale = c + fabsf(s) * fmaxf((float)width / height, (float)height / width);
+  return (Roll){c / scale, s / scale, scale};
+}
+
+static void bank_view(Roll roll, int width, int top, int bottom) {
+  // Round the magnitudes towards zero to stay within the fitted rectangle.
+  const int c = (int)(roll.cosine * 65536), s = (int)(roll.sine * 65536);
+  const int height = bottom - top;
+  for (int y = top; y < bottom; y++) {
+    const int dy = 2 * (y - top) + 1 - height;
+    int u = width * 65536 + (1 - width) * c - dy * s;
+    int v = height * 65536 + (1 - width) * s + dy * c;
+    for (int x = 0; x < width; x++, u += 2 * c, v += 2 * s)
+      p_depth->rolled[y][x] = s_view[top + (v >> 17)][u >> 17];
+  }
+}
+
+static float sample_eye(float now, float was) { return now - (now - was) * s_back; }
+
+// Seen along the line from this eye to the bike, including any sideways
+// movement to clear a wall. Zero means the rider is facing straight away.
+static float relative_heading(const View *v, const Rider *r) {
+  return (r->facing - AHEAD) * (TURN / 256) - atan2f(r->y - v->y, r->x - v->x);
+}
+
 static void view(int p, int width, int top, int bottom, bool half, int style) {
   const int me = own(p);
-  const Lens *lens = half ? &k_half : &k_whole;
-  const Eye *now = &s_eye[p], *was = &s_eye_before[p];
+  const Lens base = half ? k_half : k_whole;
+  Eye *now = &s_eye[p];
+  const Eye *was = &s_eye_before[p];
   if (!now->set) return;
+  const float motion = g_opt.camera_motion * 0.01f;
+  const float bank = motion * sample_eye(now->bank, was->bank);
+  const Roll roll = roll_for(bank * (half ? 0.018f : 0.034f), width, bottom - top);
+  const float widen = motion * sample_eye(now->widen, was->widen);
+  Lens adjusted = base;
+  adjusted.back *= 1 + g_opt.camera_distance * 0.01f;
+  adjusted.up *= 1 + g_opt.camera_height * 0.01f;
+  adjusted.focal /= (1 + g_opt.camera_fov * 0.01f) * (1 + widen);
+  // Keep the wheels at the same height as the lens changes, leaving room
+  // for suspension travel. Widen before rolling to avoid zooming in on bends.
+  const float offset = base.up * base.focal / base.back - adjusted.up * adjusted.focal / adjusted.back;
+  const float centre = (bottom - top) * 0.5f;
+  adjusted.horizon = (int)roundf(fmaxf(8, centre + (base.horizon + offset - centre) / roll.scale));
+  adjusted.focal /= roll.scale;
+  const Lens *lens = &adjusted;
   float a = now->a - around(now->a - was->a) * s_back;
   View v = {0};
   v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
   v.x = now->x - (now->x - was->x) * s_back - lens->back * v.fx;
   v.y = now->y - (now->y - was->y) * s_back - lens->back * v.fy;
-  v.h = now->h - (now->h - was->h) * s_back + lens->up;
+  const float follow_h = sample_eye(now->h, was->h);
+  v.h = follow_h + motion * (sample_eye(now->sprung, was->sprung) - follow_h) + lens->up;
   v.back = lens->back, v.up = lens->up, v.focal = lens->focal, v.half = width * 0.5f, v.top = top, v.bottom = bottom, v.width = width, v.horizon = top + lens->horizon;
   v.haze = k_sky[style][1];
   float to_x = 0, to_y = 0;
   const float at_x = v.x + lens->back * v.fx, at_y = v.y + lens->back * v.fy; // its rider
   static const int k_clear[] = {CLEAR_OF_WALL, CLEAR_AT_LEAST, CLEAR_LAST};
   int best = -1;
-  bool clear_behind = !s_walled;
+  // Clearance advances on game ticks too. Sampling a display frame must
+  // not move the camera a second time or affect the next rider drawing.
+  const bool continuous = was->clearance_frame + 1 == g.frame;
+  bool clear_behind = !s_walled || s_back != 0;
   float turn = 0;
   for (int n = 0; !clear_behind && best < 0 && n < 3; n++) {
     const int clear = k_clear[n];
@@ -7718,7 +7823,7 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     for (int room = 0; n == 2 && room < 2 && turn == 0; room++) // with all the room there is, if that can be had
       for (int k = 1; k <= ROUND_MOST && turn == 0; k++)
         for (int m = 0; m < 2 && turn == 0; m++) {
-          const float by = ((s_turn[p] < 0) == (m == 0) ? -k : k) * k_round, x = at_x - lens->back * cosf(a + by), y = at_y - lens->back * sinf(a + by);
+          const float by = ((was->turn < 0) == (m == 0) ? -k : k) * k_round, x = at_x - lens->back * cosf(a + by), y = at_y - lens->back * sinf(a + by);
           if (roomy(x, y, k_clear[room]) && in_sight(x, y, at_x, at_y)) turn = by;
         }
     if (turn != 0) break;
@@ -7732,20 +7837,31 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     for (float nearer = CAMERA_STEP; best < 0 && nearer <= lens->back * (1 - k_closest); nearer += CAMERA_STEP)
       if (roomy(v.x + nearer * v.fx, v.y + nearer * v.fy, clear) && in_sight(v.x + nearer * v.fx, v.y + nearer * v.fy, at_x, at_y)) best = 0, to_x = nearer * v.fx, to_y = nearer * v.fy;
   }
-  if (!s_walled || g.frame - s_aside_at[p] > 1) s_turn[p] = turn;
-  s_turn[p] += (turn - s_turn[p]) * k_slide;
-  if (fabsf(s_turn[p]) > 0.001f) {
-    a += s_turn[p];
+  if (s_back == 0) {
+    now->clearance_frame = g.frame;
+    now->turn = turn;
+    now->aside_x = to_x;
+    now->aside_y = to_y;
+    if (continuous && s_walled) {
+      now->turn = was->turn + (turn - was->turn) * k_slide;
+      if (fabsf(to_x - was->aside_x) + fabsf(to_y - was->aside_y) <= 2 * CAMERA_REACH) {
+        const float slide = roomy(v.x + was->aside_x, v.y + was->aside_y, CLEAR_AT_LEAST) ? k_slide : k_hurry;
+        now->aside_x = was->aside_x + (to_x - was->aside_x) * slide;
+        now->aside_y = was->aside_y + (to_y - was->aside_y) * slide;
+      }
+    }
+  }
+  const Eye *prev = continuous ? was : now;
+  const float offset_angle = sample_eye(now->turn, prev->turn);
+  if (fabsf(offset_angle) > 0.001f) {
+    a += offset_angle;
     v.fx = cosf(a), v.fy = sinf(a), v.rx = -v.fy, v.ry = v.fx;
     v.x = at_x - lens->back * v.fx, v.y = at_y - lens->back * v.fy;
   }
-  if (fabsf(to_x - s_aside[p][0]) + fabsf(to_y - s_aside[p][1]) > 2 * CAMERA_REACH || !s_walled || g.frame - s_aside_at[p] > 1) s_aside[p][0] = to_x, s_aside[p][1] = to_y; // no sliding from where it was not
-  s_aside_at[p] = g.frame;
-  const float slide = s_walled && !roomy(v.x + s_aside[p][0], v.y + s_aside[p][1], CLEAR_AT_LEAST) ? k_hurry : k_slide; // out of a wall faster than along the road
-  s_aside[p][0] += (to_x - s_aside[p][0]) * slide, s_aside[p][1] += (to_y - s_aside[p][1]) * slide;
-  v.x += s_aside[p][0], v.y += s_aside[p][1];
-  v.back -= s_aside[p][0] * v.fx + s_aside[p][1] * v.fy;
-  v.lean = -(s_aside[p][0] * v.rx + s_aside[p][1] * v.ry);
+  const float aside_x = sample_eye(now->aside_x, prev->aside_x), aside_y = sample_eye(now->aside_y, prev->aside_y);
+  v.x += aside_x, v.y += aside_y;
+  v.back -= aside_x * v.fx + aside_y * v.fy;
+  v.lean = -(aside_x * v.rx + aside_y * v.ry);
   // The elbow before the first current is only six patches wide.
   // When the easing arc clips the inside wall, shorten this frame's
   // sightline just enough to clear it without snapping to a new angle.
@@ -7762,11 +7878,20 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   if (high_base) {
     // Sample both sides to ease the lens away from the rail.
     // Allow extra clearance for the long descent on Jupiter.
-    const int span = s_wide_base ? 48 : 32;
-    for (int d = 1; d <= span; d++) {
-      v.lean += room((int)(v.x - d * v.rx), (int)(v.y - d * v.ry));
-      v.lean -= room((int)(v.x + d * v.rx), (int)(v.y + d * v.ry));
+    if (s_back == 0) {
+      const int span = s_wide_base ? 48 : 32;
+      float rail = 0;
+      for (int d = 1; d <= span; d++) {
+        rail += room((int)(v.x - d * v.rx), (int)(v.y - d * v.ry));
+        rail -= room((int)(v.x + d * v.rx), (int)(v.y + d * v.ry));
+      }
+      // Crossing one corner of the height grid can briefly put an entire
+      // rail on the other side. Only move as far as both samples support.
+      const float low = fminf(rail, was->rail_sample), high_side = fmaxf(rail, was->rail_sample);
+      now->rail_sample = rail;
+      now->rail = continuous ? fmaxf(low, fminf(was->rail, high_side)) : rail;
     }
+    v.lean += sample_eye(now->rail, prev->rail);
     // Follow a fall from the open side of the gap, clear of the girder.
     const int lip = s_mars ? 160 : s_saturn ? 128 : s_venus ? VENUS_LOW : 96;
     if (s_fans && high(at_x, at_y) < 0) v.lean *= fmaxf(-1, fminf(1, (v.h - v.up - lip + 16) / 16));
@@ -7804,6 +7929,19 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   }
   Rider rider[RIDERS];
   for (int k = 0; k < RIDERS; k++) rider[k] = between(k);
+  // The bike pose belongs to the game tick. Choosing a new drawing for
+  // each interpolated eye angle can alternate two silhouettes every frame.
+  // Keep the last direction until two heading units past a sector boundary.
+  if (s_back == 0) {
+    const float relative = relative_heading(&v, &rider[me]);
+    const float error = fabsf(around(relative - was->way * (TURN / WAYS)));
+    now->candidate = error > 10 * (TURN / 256) ? (int)roundf(relative * (WAYS / TURN)) & (WAYS - 1) : was->way;
+    // Both clearance corrections and skids can cross a drawing boundary
+    // and come straight back. Confirm small changes for one tick, never delay a spin.
+    const bool confirm = continuous && error < 1.5f * (TURN / WAYS) &&
+                         (rider[me].action == GROUND || rider[me].action == AIR);
+    now->way = confirm && now->candidate != was->candidate ? was->way : now->candidate;
+  }
   if (rider[me].z > s_between + CLEAR) s_above[p] = true;
   if (rider[me].z < s_between - CLEAR) s_above[p] = false;
   // Camera easing and deck changes must also run on the undisplayed tick.
@@ -8070,10 +8208,10 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
   int tall[RIDERS] = {0}; // how high above the road its drawing ends
   for (int n = 0; n < count; n++) {
     const int k = order[n];
-    const float looks = atan2f(rider[k].y - v.y, rider[k].x - v.x) * (256 / TURN) + AHEAD;
     bool mirrored = rider[k].mirrored;
-    int seen = (int)floorf(rider[k].facing - looks + FROM_BEHIND * 16 + 8) & 0xff; // the way it would look to the game
-    u16 pose = turned(rider[k].pose, &mirrored, (seen >> 4) - (rider[k].facing >> 4));
+    const int way = k == me ? now->way : (int)floorf(relative_heading(&v, &rider[k]) * (WAYS / TURN) + 0.5f);
+    const int seen = (FROM_BEHIND + way) & (WAYS - 1);
+    u16 pose = turned(rider[k].pose, &mirrored, seen - (rider[k].facing >> 4));
     if (!draw(can, pose, mirrored, k)) continue;
     for (int i = 0; i < CAN_H * CAN_W; i++)
       if (can[0][i]) can[0][i] = (u8)(128 + k * 16 + can[0][i]);
@@ -8097,7 +8235,19 @@ static void view(int p, int width, int top, int bottom, bool half, int style) {
     lights_chase(&camera, s_view, s_depth, s_surface, at, s_posts, s_lamps);
   }
   hands(&v, rider, tall);
-  if (first_city || s_streets || s_island || s_chain || s_sewer || s_circuit || s_base) turn_signal(&v, p);
+  u32 (*picture)[MAX_W] = s_view;
+  if (roll.sine != 0) {
+    bank_view(roll, width, top, bottom);
+    picture = p_depth->rolled;
+  }
+  if (first_city || s_streets || s_island || s_chain || s_sewer || s_circuit || s_base) turn_signal(&v, p, picture);
+  // The direction hand and the original panel always stay level.
+  for (int y = top; y < bottom; y++)
+    for (int x = 0; x < width; x++) {
+      const u16 tag = g_light_tag[y][x];
+      const int layer = tag >> 8 & 7;
+      if (tag == LIGHT_NONE || (layer != 2 && layer != LIGHT_PANEL)) g_fb[y][x] = picture[y][x];
+    }
   s_high = s_low;
 }
 
@@ -8139,14 +8289,6 @@ bool chase_apply(int width, int height) {
   for (int i = 0; i < 256; i++) s_rgb[i] = (u32)l[g.cgram[i] & 31] << 16 | (u32)l[g.cgram[i] >> 5 & 31] << 8 | l[g.cgram[i] >> 10 & 31];
   for (int p = 0; p < (split ? 2 : 1); p++) view(p, width, p ? height / 2 : 0, split && !p ? height / 2 : height, split, style);
   crew_read_done();
-  if (g_opt.defer_chase) return true;
-  // The panel stays where the game has it: its own layer, and the sprites in front of everything.
-  for (int y = 0; y < height; y++)
-    for (int x = 0; x < width; x++) {
-      const u16 tag = g_light_tag[y][x];
-      const int layer = tag >> 8 & 7;
-      if (tag == LIGHT_NONE || (layer != 2 && layer != LIGHT_PANEL)) g_fb[y][x] = s_view[y][x];
-    }
   return true;
 }
 

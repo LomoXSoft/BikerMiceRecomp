@@ -19,8 +19,9 @@ FRAMES, EVERY = 2800, 5
 def main():
     exe, rom = sys.argv[1:3]
     cmd = [exe, rom, '--frames', str(FRAMES), '--hash', str(EVERY), '--multiplayer', '--input', script_of(rom), '--picture']
-    looks = {'as it is': ['0'], 'at night, view 1': ['0', '--night'], 'at night, view 4': ['3', '--night'], 'from behind, view 6': ['5', '--behind'],
-             'from behind at night, view 6': ['5', '--behind', '--night']}
+    chase = ['5', '--behind', '--camera', '65,100,100,100']
+    looks = {'as it is': ['0'], 'at night, view 1': ['0', '--night'], 'at night, view 4': ['3', '--night'],
+             'from behind, view 6': chase, 'from behind at night, view 6': chase + ['--night']}
     runs = {(look, turn): subprocess.Popen(cmd + extra + ['--in-turn'] * turn, stdout=subprocess.PIPE, text=True)
             for look, extra in looks.items() for turn in range(2) if turn == 0 or len(extra) > 1}
     out = {k: [line.split() for line in p.communicate()[0].splitlines()] for k, p in runs.items()}

@@ -80,11 +80,16 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
   You can keep the chase camera with these effects off or use them in the original side view.
 - *Time of day* in the settings, with Visual overhaul on: *Night* dims the tracks, lights the city's street lamps
   and windows, and leaves the headlights to see by. The game has no night of its own; it is off unless you choose it.
-- **From behind** (experimental) gives all 30 tracks a 3D chase camera. Press **F9** during a race or
-  choose *Picture → Race view → From behind* in the settings. The camera uses each track's artwork and
+- **3rd Person** (experimental) gives all 30 tracks a 3D chase camera. Press **F9** during a race or
+  choose *Picture → Camera View → 3rd Person* in the settings. The camera uses each track's artwork and
   height map to place ramps, rails, bridges and buildings. The turn hand follows each player's view,
-  including in split screen. The original view is the default. **F9** keeps your visual overhaul setting.
+  including in split screen. *Isometric (Classic)* is the default. **F9** keeps your visual overhaul setting.
   Choose *Picture → Time of day → Night* to race under the stars with the headlights and street lamps on.
+- **Chase motion** widens the view at speed, banks into turns and softens landings. Each player's
+  camera follows their own bike. Select *3rd Person* to reveal four sliders under *F1 → Picture*.
+  In RecompLauncher, also select *Show Advanced Options*. Set motion from 0% (steady) to 100% (full),
+  with 65% as the default. Camera height, distance and field of view each range from 90% to 110%.
+  For the 0.3.1 framing, use 0% motion and 100% for all three.
 - *Multiplayer* on the title screen: two players as in the original, or, experimental, three to six on one screen. All
   choose their riders at once, each has a view of their own in the race and money, points and parts of their own in
   the shop. The lights, the night, smooth motion and the view from behind work in every view. Players 3 to 6 need a
@@ -114,7 +119,7 @@ package of [SDL2](https://github.com/libsdl-org/SDL/releases). In PowerShell, wi
 | F2 / F3 / F4 | widescreen / sprite limit / motion interpolation |
 | F8 | picture style: sharp, smooth, rounded edges, 90s TV, curved 90s TV |
 | F6 | toggle the visual overhaul while keeping your current camera |
-| F9 | switch between the side and chase cameras while keeping your visual effects |
+| F9 | switch between Isometric (Classic) and 3rd Person while keeping your visual effects |
 | F11, Ctrl+R, Esc | fullscreen, reset, quit |
 
 All settings are also in `bikermice.ini`, with a few more than the menu has. It is created on first start in the user data directory
@@ -188,7 +193,7 @@ To try it on one computer, start the program twice and join `127.0.0.1`.
 
 `ctest --test-dir build --output-on-failure -j 3`
 
-With both cartridge dumps available, CTest runs 74 tests. These include a chase camera replay for
+With both cartridge dumps available, CTest runs 76 tests. These include a chase camera replay for
 each of the 30 tracks in each region. The first five also check the width of the start line on both
 sides of the bike.
 
@@ -199,6 +204,10 @@ sides of the bike.
 - `chase_*` compare the first city race with the camera on from the start and switched on after the fade from black.
   Once the camera settles, both runs must show the same pictures. They also check the guardrail on a straight
   in the European race and around a bend in the US race. The US replay checks the landing and the turn hand.
+- `camera_*` compare steady and dynamic night races at different lens settings. They check that the
+  race and item slot stay the same and that drawing extra frames leaves the camera motion unchanged.
+- The practice replays also capture consecutive frames with `--burst first,last` at five tight
+  turns and one island impact. They check for sudden shifts in the rider's position.
 - `lighting_*` check headlights, brake lights, shadows, night scenery and the race panel in the city from behind.
   They check that the water moves on the first island and compare single-threaded and parallel renders
   of the same night race.

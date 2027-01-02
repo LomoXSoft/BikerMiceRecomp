@@ -31,6 +31,20 @@ def check_start(shot, yellow=False):
         sys.exit(f'short or thin start line at {shot.name}')
 
 
+def check_grid(shot):
+    # During the countdown the two exposed sections of the chequered
+    # stripe should lie on the same scanlines, even before first throttle.
+    pixels = picture(shot)
+
+    def painted(y, start, end):
+        row = pixels[(400 * y + start) * 3:(400 * y + end) * 3]
+        return sum(min(row[i:i + 3]) > 158 for i in range(0, len(row), 3))
+
+    rows = sum(painted(y, 163, 186) >= 8 and painted(y, 221, 238) >= 5 for y in range(155, 177))
+    if rows < 6:
+        sys.exit(f'camera skewed on the starting grid at {shot.name}')
+
+
 def check_rail(shot, pal):
     # The US rider is facing the outside of the bend. The European rider
     # looks across the straight. The purple beam must span the gap between
@@ -99,6 +113,7 @@ def main():
         early, late, side = [p.communicate()[0].splitlines() for p in runs]
         if any(p.returncode for p in runs) or any(len(out) != end // every for out in (early, late, side)):
             sys.exit('incomplete run')
+        check_grid(Path(tmp) / f'city_{2800 + delay:05d}.ppm')
         check_start(Path(tmp) / ('city_03300.ppm' if delay else 'city_03200.ppm'))
         check_rail(Path(tmp) / ('city_03500.ppm' if delay else 'city_03600.ppm'), bool(delay))
         if not delay:

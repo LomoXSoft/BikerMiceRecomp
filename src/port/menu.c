@@ -31,9 +31,13 @@ static const Item k_picture[] = {
   SWITCH(M_VSYNC, vsync, "V-Sync", "Off", "On", NULL),
   SWITCH(M_INTERPOLATE, interpolate, "Smooth motion", "Off", "On", "Extra pictures on displays of 75 Hz and more.\nAdds one frame of delay."),
   SWITCH(M_SPRITES, no_sprite_limit, "Sprite flicker", "As on the console", "Reduced", NULL),
-  SWITCH(M_OVERHAUL, overhaul, "Visual overhaul", "Off", "On", "F6 toggles art, lights, shadows and waves.\nYour race view stays the same."),
+  SWITCH(M_OVERHAUL, overhaul, "Visual overhaul", "Off", "On", "F6 toggles art, lights, shadows and waves.\nYour camera view stays the same."),
   SWITCH(M_NIGHT, night, "Time of day", "Day", "Night", "Night: dark tracks, street lamps on,\nand headlights to see by."),
-  SWITCH(M_BEHIND, behind, "Race view", "From the side", "From behind", "F9 switches between side and chase views.\nBoth work with effects on or off."),
+  SWITCH(M_BEHIND, behind, "Camera View", "Isometric (Classic)", "3rd Person", "F9 switches cameras. Choose 3rd Person\nto adjust motion and framing."),
+  NUMBER(M_CAMERA_MOTION, camera_motion, "Chase motion", 0, 100, 5, "%d%%", "Speed zoom, banking and softer landings.\nSet to 0 for a steady chase camera."),
+  NUMBER(M_CAMERA_HEIGHT, camera_height, "Camera height", 90, 110, 1, "%d%%", "Raise or lower the chase camera.\n100% is the original height."),
+  NUMBER(M_CAMERA_DISTANCE, camera_distance, "Camera distance", 90, 110, 1, "%d%%", "How far behind the bike to ride.\n100% is the original distance."),
+  NUMBER(M_CAMERA_FOV, camera_fov, "Field of view", 90, 110, 1, "%d%%", "Increase to see more of the track.\n100% is the original chase view."),
 };
 static const Item k_sound[] = {
   NUMBER(M_VOLUME, volume, "Volume", 0, 100, 5, "%d", NULL),
@@ -138,7 +142,20 @@ static char s_message[128];
 static int s_style;        // names of buttons: 0 Xbox, 1 PlayStation, 2 Nintendo
 static bool s_by_pad;      // the last input came from a controller
 
-static const Item *selected(void) { return &k_tabs[s_tab].items[s_sel[s_tab]]; }
+// Third-person controls follow Camera View at the end of Picture.
+static int visible_rows(int tab) {
+  int n = k_tabs[tab].count;
+  if (k_tabs[tab].items == k_picture && !s_host.cfg->behind)
+    while (n && k_picture[n - 1].id != M_BEHIND) n--;
+  return n;
+}
+
+static const Item *selected(void) {
+  // F9 can hide the selected slider even while the menu is open.
+  int n = visible_rows(s_tab);
+  if (s_sel[s_tab] >= n) s_sel[s_tab] = n - 1;
+  return &k_tabs[s_tab].items[s_sel[s_tab]];
+}
 
 static bool locked(const Item *it) {
   switch (it->id) {
@@ -398,7 +415,7 @@ void menu_input(MenuInput in) {
   if (s_waiting) return;
   if (s_typing) { type_by_pad(in); return; }
   const Item *it = selected();
-  int n = k_tabs[s_tab].count, *sel = &s_sel[s_tab];
+  int n = visible_rows(s_tab), *sel = &s_sel[s_tab];
   s_message[0] = 0;
   if (in != MENU_OK) s_sure = NULL;
   if (in <= MENU_DOWN || in >= MENU_PREV_TAB) s_moved = SDL_GetTicks();
@@ -831,7 +848,7 @@ void menu_draw(Uint32 *argb) {
 
   tabs();
 
-  int n = k_tabs[s_tab].count, area = n > 12 ? 144 : 136; // a help of two lines needs the rest
+  int n = visible_rows(s_tab), area = n > 12 ? 144 : 136; // a help of two lines needs the rest
   int h = k_tabs[s_tab].items == k_online ? 10 : SDL_clamp(area / n, 9, 14), room = SDL_min(n, area / h), *top = &s_top[s_tab];
   *top = SDL_clamp(SDL_clamp(*top, s_sel[s_tab] + 2 - room, s_sel[s_tab] - 1), 0, n - room); // a row beyond the chosen one stays in sight
   const bool play = k_tabs[s_tab].items == k_play, slot = selected()->kind == K_SLOT;

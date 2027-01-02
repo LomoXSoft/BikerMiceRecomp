@@ -21,7 +21,11 @@ static const Field k_fields[] = {
   F(no_sprite_limit, T_BOOL, 0, 1, "lift the 32 sprites per line limit (less flicker)"),
   F(overhaul, T_BOOL, 0, 1, "F6 toggles artwork, lighting, soft shadows and moving water in either race view. This leaves the camera unchanged."),
   F(night, T_BOOL, 0, 1, "the races are held at night: dark tracks, the street lamps of the city on, headlights to see by; needs overhaul = 1"),
-  F(behind, T_BOOL, 0, 1, "F9 switches between the side view (0) and the experimental chase camera (1). Both work with overhaul on or off."),
+  F(behind, T_BOOL, 0, 1, "F9 switches Camera View between Isometric (Classic) (0) and 3rd Person (1). Both work with overhaul on or off."),
+  F(camera_motion, T_INT, 0, 100, "Chase camera motion, 0 = steady, 100 = full speed zoom, banking and jump smoothing"),
+  F(camera_height, T_INT, 90, 110, "Chase camera height, distance and field of view in percent. 100 = original framing"),
+  F(camera_distance, T_INT, 90, 110, NULL),
+  F(camera_fov, T_INT, 90, 110, NULL),
   F(interpolate, T_BOOL, 0, 1, "smooth motion on displays faster than the game (75 Hz and up); adds one frame of delay"),
   F(display_rate, T_INT, 0, 1000, "refresh rate of the display in Hz for smooth motion; 0 = ask the system"),
   F(volume, T_INT, 0, 100, NULL),
@@ -51,6 +55,8 @@ void config_defaults(Config *c) {
   set_str(c->aspect, sizeof c->aspect, "16:9");
   c->vsync = c->no_sprite_limit = c->interpolate = c->menu_hint = c->menu_sound = c->rumble = c->net_upnp = c->overhaul = true;
   c->window_scale = 3;
+  c->camera_motion = 65;
+  c->camera_height = c->camera_distance = c->camera_fov = 100;
   c->volume = 80;
   c->music_volume = 100;
   c->net_port = 7245;
